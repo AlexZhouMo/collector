@@ -8,12 +8,16 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1 -PostBuild # cleanup after any other build
 #
 # -PostBuild is the cleanup that runs after every other build (cargo build/check/test, vite build,
-# npm run tauri:build; scripts/post-build-clean.mjs runs it after builds Claude starts). It
-# always removes the leftovers nothing reads during development (dist, release pdb/seed copy...;
-# installer bundles are kept), but keeps the incremental caches (target\debug and the release deps/build/.fingerprint)
-# while C: has at least -MinFreeGB free, so the next build stays fast. Below that it removes them
-# too. It does nothing while a build is running, and keeps target\debug while `tauri dev` or a
-# debug collector.exe is running. Combine with -DryRun to preview.
+# npm run tauri:build; scripts/post-build-clean.mjs runs it after builds Claude starts). Disk
+# space comes first (user request, 2026-12-02): it removes every build cache too, target\debug
+# and the release deps/build/.fingerprint, so the next build is a full one. Installer bundles are
+# kept. It does nothing while a build is running, and keeps target\debug while `tauri dev` or a
+# debug collector.exe is running (its files are in use). Combine with -DryRun to preview.
+#
+# Both deploy and -PostBuild also clear two dependency caches outside the project (skipped with
+# -KeepCache, and while any cargo/rustc is running): the unpacked crate sources under
+# ~\.cargo\registry\src (cargo unpacks them again from registry\cache, no download) and the npm
+# download cache (npm cache clean --force).
 #
 # The app is run straight from src-tauri\target\release\collector.exe, so "deploy" means
 # replacing that exe. After a successful build everything in the build tree that the running
@@ -21,7 +25,8 @@
 # build is a full ~6 minute compile; pass -KeepCache to keep the cache.
 #
 # CLEANUP IS A FIXED WHITELIST. It deletes only the paths named in $Junk below, and only if they
-# resolve to <root>\dist or somewhere under <root>\src-tauri\target. Do NOT add wildcard or
+# resolve to <root>\dist, somewhere under <root>\src-tauri\target, or a direct child of
+# ~\.cargo\registry\src (the folder itself is kept so it stays NTFS-compressed). Do NOT add wildcard or
 # recursive scans of the project here: an earlier version did (Get-ChildItem -Include is silently
 # ignored with -LiteralPath on PowerShell 5.1) and wiped the whole working tree.
 #
@@ -31,8 +36,7 @@ param(
     [switch]$DryRun,
     [switch]$KeepCache,
     [switch]$NoStart,
-    [switch]$PostBuild,
-    [int]$MinFreeGB = 8
+    [switch]$PostBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -66,6 +70,11 @@ $ReleaseCache = @((Join-Path $Release "deps"), (Join-Path $Release "build"), (Jo
 
 function Get-FreeGB { [math]::Round((Get-PSDrive -Name ([IO.Path]::GetPathRoot($Root).Substring(0, 1))).Free / 1GB, 2) }
 
+# Unpacked crate sources (cargo re-unpacks them from registry\cache). Only its direct children are
+# deleted, never the folder itself.
+$CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+$CargoSrc = Join-Path $CargoHome "registry\src"
+
 if ($PostBuild) {
     # Never clean under a running build: cargo/rustc, or node running `tauri build` / `vite build`.
     $procs = @(Get-CimInstance Win32_Process -Filter "Name='cargo.exe' OR Name='rustc.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue)
@@ -76,14 +85,9 @@ if ($PostBuild) {
     }
     $devRunning = @($procs | Where-Object { $_.Name -eq "node.exe" -and $_.CommandLine -match 'tauri(\.js|\.cmd)?"?\s+dev' }).Count -gt 0 -or
         @(Get-Process collector -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($DebugDir + "\", [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
-    $free = Get-FreeGB
-    if ($free -lt $MinFreeGB) {
-        "C: has $free GB free (< $MinFreeGB GB): build caches are removed too; the next build is a full one."
-        $Junk += $ReleaseCache
-        if ($devRunning) { "  target\debug kept: tauri dev / a debug build is running." } else { $Junk += $DebugDir }
-    } else {
-        "C: has $free GB free (>= $MinFreeGB GB): build caches kept for fast rebuilds."
-    }
+    # Space first: build caches always go; the next build is a full one.
+    $Junk += $ReleaseCache
+    if ($devRunning) { "target\debug kept: tauri dev / a debug build is running." } else { $Junk += $DebugDir }
 } else {
     # Installer bundles: deploy runs the exe in place. -PostBuild keeps them, since a build that
     # produced them (npm run tauri:build) was asked for an installer.
@@ -122,6 +126,37 @@ function Invoke-Cleanup {
     else { "Freed {0:N1} MB. Build tree is now {1:N1} MB." -f ($freed / 1MB), ((Get-SizeBytes $Target) / 1MB) }
 }
 
+# Dependency caches outside the project: the direct children of ~\.cargo\registry\src and the npm
+# download cache. Checked for a running cargo/rustc at the moment of cleaning, because one still
+# running after our own build belongs to another project.
+function Clear-DependencyCaches {
+    if ($KeepCache) { return }
+    if (@(Get-Process cargo, rustc -ErrorAction SilentlyContinue).Count -gt 0) {
+        "Dependency caches kept: cargo/rustc is running."
+        return
+    }
+    $freed = 0
+    if (Test-Path -LiteralPath $CargoSrc) {
+        $srcFull = (Resolve-Path -LiteralPath $CargoSrc).Path
+        foreach ($d in @(Get-ChildItem -LiteralPath $srcFull -Directory -Force)) {
+            if ((Split-Path -Parent $d.FullName) -ne $srcFull) { throw "refusing to delete outside cargo registry src: $($d.FullName)" }
+            $size = Get-SizeBytes $d.FullName
+            if (-not $DryRun) { Remove-Item -LiteralPath $d.FullName -Recurse -Force -Confirm:$false }
+            $freed += $size
+            "  {0,9:N1} MB  {1}" -f ($size / 1MB), $d.FullName
+        }
+    }
+    $npmCache = Join-Path $env:LOCALAPPDATA "npm-cache\_cacache"
+    if (Test-Path -LiteralPath $npmCache) {
+        $size = Get-SizeBytes $npmCache
+        if (-not $DryRun) { & npm cache clean --force 2>$null | Out-Null }
+        $freed += $size
+        "  {0,9:N1} MB  {1} (npm cache clean)" -f ($size / 1MB), $npmCache
+    }
+    if ($DryRun) { "Dependency caches: would free {0:N1} MB." -f ($freed / 1MB) }
+    else { "Dependency caches: freed {0:N1} MB." -f ($freed / 1MB) }
+}
+
 function Import-MsvcEnv {
     if (Get-Command link.exe -ErrorAction SilentlyContinue) { return }
     $bat = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "vcvarsarm64.bat" } else { "vcvars64.bat" }
@@ -158,6 +193,8 @@ if ($build) {
 }
 
 Invoke-Cleanup
+Clear-DependencyCaches
+"C: now has {0} GB free." -f (Get-FreeGB)
 
 if ($build -and -not $NoStart) {
     # Launch through explorer.exe, not Start-Process. When this script runs from a packaged
