@@ -128,8 +128,7 @@ pub fn check_monolingual(dialogues: &[Dialogue]) -> Vec<Issue> {
         // 判断标记前先去掉 {...} 样式块：`{\an8\pos(…)}[外语] 你好` 也是已标记的行
         let zh = strip_override_tags(&d.zh());
         if is_fully_wrapped(&zh) { continue; }      // 被注释标记包裹 → 正常
-        if has_leading_bracket_tag(&zh) { continue; } // 行首 [日语]/[外语]/[咒语] 标签 → 正常
-        if is_dash_tagged_dialogue(&zh) { continue; } // - [外语] … - [外语] … → 正常
+        if is_tagged_dialogue(&zh) { continue; }    // [外语] … / - [外语] … - [外语] … → 正常
         let kind = if has_cjk(&zh) {
             "疑似漏译"
         } else if has_latin(&zh) {
@@ -140,6 +139,11 @@ pub fn check_monolingual(dialogues: &[Dialogue]) -> Vec<Issue> {
         issues.push(Issue { line: i + 1, kind: kind.into(), text: d.text.clone(), start: d.start.clone(), end: d.end.clone(), src_lines: d.src_lines.clone() });
     }
     issues
+}
+
+/// 可见文字是否为带方括号标签的台词：`[外语] 你好`、`- [外语] 甲 - [外语] 乙`。
+pub(crate) fn is_tagged_dialogue(visible: &str) -> bool {
+    has_leading_bracket_tag(visible) || is_dash_tagged_dialogue(visible)
 }
 
 /// 规范的音乐符：歌曲字幕统一以 ♪ 标记（2026-11-19 起，此前为 ∮）。

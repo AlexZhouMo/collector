@@ -2,7 +2,8 @@ use crate::normalize::special_chars::{clean_special, has_garbled, restore_big5_p
 use crate::normalize::punct::{cn_punct, en_marks, en_punct};
 use crate::normalize::dialogue::{regularize_dash, regularize_markers};
 use crate::normalize::classify::{classify, normalize_note, normalize_title, strip_space_before_title_mark, Style};
-use crate::normalize::subtitle_check::{check_timeline_cross, check_monolingual, check_song_symbol, has_latin, LEGACY_SONG_MARK, SONG_MARK};
+use crate::normalize::tags::{is_positioned, mask_tags, remove_font_size, scale_font_size, scale_tag_coords, script_resolution, with_tags_protected, OUTPUT_RES};
+use crate::normalize::subtitle_check::{check_timeline_cross, check_monolingual, check_song_symbol, has_latin, is_tagged_dialogue, LEGACY_SONG_MARK, SONG_MARK};
 
 // ---- 统一样式参数（PlayRes 1280×720）----
 // 字体只用各平台常见的：中文微软雅黑（Windows 自带），英文 Arial（几乎所有系统自带）。
@@ -249,10 +250,60 @@ fn is_separated_zh_en(a: &Dialogue, b: &Dialogue) -> bool {
     }
 }
 
+/// 若干条的原文行号并集，升序去重。
+fn union_src_lines(rows: &[&Dialogue]) -> Vec<usize> {
+    let mut lines: Vec<usize> = rows.iter().flat_map(|r| r.src_lines.iter().copied()).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    lines
+}
+
+/// 同一组（相邻、时间轴完全相同）里该合并的一中一英，返回 (上行, 下行) 的下标。
+/// 已带译文的双语行不参与配对，否则它自己的英文会被顶掉。
+/// - 有中文行：第一条中文配第一条不含中文的，缺一不配（两条都是中文就不合并）；
+/// - 都没有中文：恰好两条才配，第一条在上（配对时已把中文块那条放在前面），更多条分不清，不配。
+fn zh_en_pair(group: &[&Dialogue]) -> Option<(usize, usize)> {
+    let plain = |k: &usize| !group[*k].text.contains(SEPARATOR);
+    let (zh, en): (Vec<usize>, Vec<usize>) = (0..group.len())
+        .filter(plain)
+        .partition(|&k| visible_has_cjk(&group[k].text));
+    match (zh.first(), &en[..]) {
+        (Some(&z), [e, ..]) => Some((z, *e)),
+        (None, &[a, b]) if group.len() == 2 => Some((a, b)),
+        _ => None,
+    }
+}
+
+/// 合并一组相邻、时间轴完全相同的对白。只有一对一中一英会并成一条（落在两者中先出现的位置），
+/// 其余的（注释、画面文字、已是双语的台词……）都原样保留，一条也不丢；正文完全相同的重复行只留一条。
+fn merge_group(group: &[&Dialogue]) -> Vec<Dialogue> {
+    let pair = zh_en_pair(group);
+    let mut out: Vec<Dialogue> = Vec::with_capacity(group.len());
+    for (k, row) in group.iter().enumerate() {
+        match pair {
+            Some((zh, en)) if k == zh.min(en) => out.push(Dialogue {
+                text: Dialogue::rebuild(group[zh].text.trim(), Some(&group[en].text)),
+                src_lines: union_src_lines(&[group[zh], group[en]]),
+                ..(*row).clone()
+            }),
+            Some((zh, en)) if k == zh.max(en) => {}
+            // 正文和已输出的某一条（或其中文段、英文段）完全相同 → 只并入行号
+            _ => match out.iter_mut().find(|o| {
+                let text = row.text.trim();
+                o.text.trim() == text || o.zh() == text || o.en().as_deref() == Some(text)
+            }) {
+                Some(same) => same.src_lines = union_src_lines(&[&*same, row]),
+                None => out.push((*row).clone()),
+            },
+        }
+    }
+    out
+}
+
 const NEAR_MISS_CS: u32 = 50; // 0.5s
 
-/// 合并中英：先统一同条分隔；再把时间轴完全相同的多条合并（中文在前），
-/// 相邻的直接合并，不相邻的一中一英先配对挪到一起再合并。
+/// 合并中英：先统一同条分隔；再把时间轴完全相同的一中一英合并（中文在前，见 `merge_group`），
+/// 相邻的直接合并，不相邻的先配对挪到一起再合并。同轴的其它行原样保留。
 /// 相邻两条时间轴差 ≤0.5s 且一中一英但未完全相同 → 提示，不合并。
 pub fn merge_bilingual(dialogues: Vec<Dialogue>) -> (Vec<Dialogue>, Vec<Issue>) {
     let mut issues = Vec::new();
@@ -269,30 +320,18 @@ pub fn merge_bilingual(dialogues: Vec<Dialogue>) -> (Vec<Dialogue>, Vec<Issue>) 
         while j < ds.len() && ds[j].start == ds[i].start && ds[j].end == ds[i].end {
             group.push(&ds[j]); j += 1;
         }
-        if group.len() == 1 {
-            out.push(ds[i].clone());
-        } else {
-            // 中文那条在上；都没有中文时第一条在上（配对时已把中文块那条放在前面）。
-            // 英文取「中文那条之外」第一条不含中文的，避免同一条既当中文又当英文、另一条被丢掉。
-            let zh_idx = group.iter().position(|g| visible_has_cjk(&g.text)).unwrap_or(0);
-            let zh_first = group[zh_idx];
-            let en_part = group.iter().enumerate()
-                .find(|(k, g)| *k != zh_idx && !visible_has_cjk(&g.text))
-                .map(|(_, g)| g.text.clone());
-            let zh_seg = zh_first.text.split(SEPARATOR).next().unwrap_or(&zh_first.text).trim();
-            let mut src_lines: Vec<usize> = group.iter().flat_map(|g| g.src_lines.clone()).collect();
-            src_lines.sort_unstable();
-            src_lines.dedup();
-            out.push(Dialogue {
-                start: ds[i].start.clone(), end: ds[i].end.clone(),
-                text: Dialogue::rebuild(zh_seg, en_part.as_deref()),
-                src_lines,
+        if group.len() > 2 {
+            issues.push(Issue {
+                line: out.len() + 1,
+                kind: "同时间轴多于2条".into(),
+                text: ds[i].text.clone(),
+                start: ds[i].start.clone(),
+                end: ds[i].end.clone(),
+                src_lines: union_src_lines(&group),
             });
-            if group.len() > 2 {
-                issues.push(Issue { line: out.len(), kind: "同时间轴多于2条".into(), text: ds[i].text.clone(), start: out.last().unwrap().start.clone(), end: out.last().unwrap().end.clone(), src_lines: out.last().unwrap().src_lines.clone() });
-            }
         }
-        i = j.max(i + 1);
+        out.extend(merge_group(&group));
+        i = j;
     }
     for k in 1..out.len() {
         let (a, b) = (&out[k - 1], &out[k]);
@@ -358,7 +397,7 @@ pub fn parse_dialogues(content: &str) -> Vec<Dialogue> {
 /// MarginV 控制字幕离底边的距离；Unilingual 与 Note 参数相同。
 pub fn build_header() -> String {
     let mut s = String::new();
-    s.push_str("[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n");
+    s.push_str(&format!("[Script Info]\nPlayResX: {}\nPlayResY: {}\n\n", OUTPUT_RES.0, OUTPUT_RES.1));
     s.push_str("[V4+ Styles]\n");
     s.push_str("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n");
     // 全部底部居中（Alignment 2），黑色描边 2 + 半透明阴影 1。
@@ -387,9 +426,12 @@ pub fn format_ass(content: &str, _char_map: &[(String, String)]) -> (String, Vec
     // 同时把旧的音乐符 ∮ 一对一换成 ♪（中英两段都换）。
     // 再往前一步先清字符层面的垃圾：删不可见的控制/格式字符（播放器会画成方框），
     // 把 Big5 标点转码遗留的私用区字符还原成标点。清完只剩空白的行按空行丢弃。
+    // 输出画布统一为 OUTPUT_RES，标签里的坐标是按原画布写的，一并换算，否则字幕会跑到别处。
+    let source_res = script_resolution(content);
     let parsed: Vec<Dialogue> = parse_dialogues(content).into_iter().map(|mut d| {
         d.text = restore_big5_punct(&strip_invisible(&d.text))
             .replace(RESET_TAG, "").replace(LEGACY_SONG_MARK, SONG_MARK.encode_utf8(&mut [0; 4]));
+        d.text = scale_tag_coords(&d.text, source_res);
         d
     }).filter(|d| !is_blank_dialogue(&d.text)).collect();
     let (merged, mut merge_issues) = merge_bilingual(parsed);
@@ -400,26 +442,28 @@ pub fn format_ass(content: &str, _char_map: &[(String, String)]) -> (String, Vec
 
     let mut out = build_header();
     for (i, d) in merged.iter().enumerate() {
-        let zh_raw = d.zh();
-        let en_raw = d.en();
+        // 以下文字规整都不碰标签内容（with_tags_protected）。
         // 中文段：clean_special → cn_punct → regularize_markers → regularize_dash
         // 不含中文、只有英文的单语行按英文标点处理（en_marks，不补句号，括号保持半角）。
-        let mut zh = clean_special(&zh_raw);
-        let english_only = !visible_has_cjk(&zh) && visible_has_latin(&zh);
-        if english_only {
-            zh = en_marks(&zh);
-        } else {
-            zh = cn_punct(&zh);
-            zh = regularize_markers(&zh);
-        }
-        zh = regularize_dash(&zh);
-        // 英文段：clean_special → en_punct → regularize_dash（不做括号全角）
-        let en = en_raw.map(|e| {
-            let mut t = clean_special(&e);
-            t = en_punct(&t);
-            regularize_dash(&t)
+        let mut zh = with_tags_protected(&d.zh(), |raw| {
+            let mut t = clean_special(raw);
+            let english_only = !visible_has_cjk(&t) && visible_has_latin(&t);
+            t = if english_only { en_marks(&t) } else { regularize_markers(&cn_punct(&t)) };
+            strip_space_before_title_mark(&regularize_dash(&t))
         });
-        zh = strip_space_before_title_mark(&zh);
+        // 英文段：clean_special → en_punct → regularize_dash（不做括号全角）
+        let en = d.en().map(|raw| {
+            with_tags_protected(&raw, |raw| regularize_dash(&en_punct(&clean_special(raw))))
+        });
+        // 字号统一用样式里的：英文段、普通台词去掉残留的 \fs；
+        // 特意排了位置的画面文字保留相对大小，按画布比例换算（带 [外语] 等标签的是台词，不算）。
+        // 放在文字规整之后，`}l ` → `}I ` 这类看标签边界的规则才不受影响。
+        zh = if is_positioned(&zh) && !is_tagged_dialogue(&strip_override_tags(&zh)) {
+            scale_font_size(&zh, source_res)
+        } else {
+            remove_font_size(&zh)
+        };
+        let en = en.map(|e| remove_font_size(&e));
         // 英文段为空等同于没有译文（rebuild 也按单行输出）
         let has_en = en.as_deref().is_some_and(|e| !e.is_empty());
         let classified = classify(&zh, has_en);
@@ -462,8 +506,9 @@ const PUNCT_ISSUE_KIND: &str = "残留可疑标点";
 /// 校准后的文本里是否还有可疑标点。目前包含三条规则：
 /// `,.`；连续两个空格；异常的 `.,`（见 `has_abnormal_dot_comma`）。
 /// 英文省略号 `...` 先当成一个整体（`…`）再查，`...,`、`,...` 不算 `.,` / `,.`。
+/// 标签内容不算正文（如 `\t(0,500,.5,…)` 里的 `,.`）。
 fn has_suspicious_punct(text: &str) -> bool {
-    let text = &text.replace("...", "…");
+    let text = &mask_tags(text).replace("...", "…");
     text.contains(",.") || text.contains("  ") || has_abnormal_dot_comma(text)
 }
 
@@ -938,6 +983,129 @@ mod separated_tests {
         assert_eq!(out[0].src_lines, vec![1, 2]);
     }
 
+    /// 输出各条的 (正文, 原文行号)，方便一次核对「哪些行还在、有没有并错」。
+    fn rows(out: &[Dialogue]) -> Vec<(&str, Vec<usize>)> {
+        out.iter().map(|x| (x.text.as_str(), x.src_lines.clone())).collect()
+    }
+
+    #[test]
+    fn adjacent_chinese_rows_on_same_timeline_all_kept() {
+        // 相邻同轴、两条都是中文（台词 + 注释）：不是中英对，两条都要保留
+        let input = vec![
+            d("0:00:01.00", "0:00:02.00", "加龄臭万岁", 1),
+            d("0:00:01.00", "0:00:02.00", "中老年特有的体臭的俗称", 2),
+        ];
+        let (out, _) = merge_bilingual(input);
+        assert_eq!(rows(&out), vec![("加龄臭万岁", vec![1]), ("中老年特有的体臭的俗称", vec![2])]);
+    }
+
+    #[test]
+    fn note_before_bilingual_row_keeps_the_dialogue() {
+        // 注释在前、双语台词在后（行尸走肉 S03E01 0:15:00）：台词整句不能丢
+        let input = vec![
+            d("0:15:00.13", "0:15:01.85", "{\\an8}一首凯尔特民谣", 1),
+            d("0:15:00.13", "0:15:01.85", "那就唱《离别的酒杯》吧\\N{\\fnArial\\fs30}How about \"Parting Glass\"?", 2),
+        ];
+        let (out, _) = merge_bilingual(input);
+        let bilingual = format!("那就唱《离别的酒杯》吧{SEPARATOR}How about \"Parting Glass\"?");
+        assert_eq!(rows(&out), vec![("{\\an8}一首凯尔特民谣", vec![1]), (bilingual.as_str(), vec![2])]);
+    }
+
+    #[test]
+    fn bilingual_row_before_note_keeps_its_english() {
+        // 双语台词在前、注释在后（邪恶力量 S06E03 0:26:07）：台词的英文和注释都不能丢
+        let input = vec![
+            d("0:26:07.07", "0:26:08.00", "是谁\\N{\\fnArial\\fs30}What is \"Second\"?!", 1),
+            d("0:26:07.07", "0:26:08.00", "关于这句话有一段经典的视频", 2),
+        ];
+        let (out, _) = merge_bilingual(input);
+        let bilingual = format!("是谁{SEPARATOR}What is \"Second\"?!");
+        assert_eq!(rows(&out), vec![(bilingual.as_str(), vec![1]), ("关于这句话有一段经典的视频", vec![2])]);
+    }
+
+    #[test]
+    fn adjacent_bilingual_row_does_not_swallow_english_row() {
+        // 双语台词旁边还有一条同轴英文：不能拿它顶替原来的译文
+        let input = vec![
+            d("0:00:01.00", "0:00:02.00", "你好\\N{\\fnArial\\fs30}Hello", 1),
+            d("0:00:01.00", "0:00:02.00", "♪ La la la ♪", 2),
+        ];
+        let (out, _) = merge_bilingual(input);
+        let bilingual = format!("你好{SEPARATOR}Hello");
+        assert_eq!(rows(&out), vec![(bilingual.as_str(), vec![1]), ("♪ La la la ♪", vec![2])]);
+    }
+
+    #[test]
+    fn extra_rows_beside_a_zh_en_pair_are_kept() {
+        // 同轴三条：第一条中文与第一条英文合并，多出来的原样保留，并提示一次（含全部行号）
+        let input = vec![
+            d("0:00:01.00", "0:00:02.00", "你好", 1),
+            d("0:00:01.00", "0:00:02.00", "(东京)", 2),
+            d("0:00:01.00", "0:00:02.00", "Hello", 3),
+        ];
+        let (out, issues) = merge_bilingual(input);
+        let merged = format!("你好{SEPARATOR}Hello");
+        assert_eq!(rows(&out), vec![(merged.as_str(), vec![1, 3]), ("(东京)", vec![2])]);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].kind, "同时间轴多于2条");
+        assert_eq!(issues[0].line, 1);
+        assert_eq!(issues[0].src_lines, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn three_adjacent_rows_without_chinese_are_not_merged() {
+        // 同轴三条都没有中文：分不清谁是谁的译文，全部原样保留
+        let input = vec![
+            d("0:00:01.00", "0:00:02.00", "One", 1),
+            d("0:00:01.00", "0:00:02.00", "Two", 2),
+            d("0:00:01.00", "0:00:02.00", "Three", 3),
+        ];
+        let (out, _) = merge_bilingual(input);
+        assert_eq!(rows(&out), vec![("One", vec![1]), ("Two", vec![2]), ("Three", vec![3])]);
+    }
+
+    #[test]
+    fn identical_chinese_rows_on_same_timeline_collapse_to_one() {
+        // 正文完全一样的重复行只留一条，否则画面上会叠两行相同的字
+        let input = vec![
+            d("0:00:01.00", "0:00:02.00", "你好", 1),
+            d("0:00:01.00", "0:00:02.00", "你好", 2),
+        ];
+        let (out, _) = merge_bilingual(input);
+        assert_eq!(rows(&out), vec![("你好", vec![1, 2])]);
+    }
+
+    #[test]
+    fn duplicate_of_a_merged_row_is_not_shown_again() {
+        // 重复的中文已经在合并后的双语行里了，不再单独叠一行
+        let input = vec![
+            d("0:00:01.00", "0:00:02.00", "你好", 1),
+            d("0:00:01.00", "0:00:02.00", "你好", 2),
+            d("0:00:01.00", "0:00:02.00", "Hello", 3),
+        ];
+        let (out, _) = merge_bilingual(input);
+        let merged = format!("你好{SEPARATOR}Hello");
+        assert_eq!(rows(&out), vec![(merged.as_str(), vec![1, 2, 3])]);
+    }
+
+    #[test]
+    fn missing_translation_issue_points_only_at_its_own_row() {
+        // 同轴的「画面文字 + 双语台词」：提示只能指向画面文字那一行，
+        // 否则点「标记为外语」会把旁边的双语台词也标上（大白鲨 0:06:55）
+        let mut ass = String::from("[Events]\n");
+        for k in 0..6 {
+            ass.push_str(&format!("Dialogue: 0,0:00:0{k}.00,0:00:0{k}.50,Default,,0,0,0,,你好\\N{{\\fnArial}}Hi\n"));
+        }
+        ass.push_str("Dialogue: 0,0:06:55.33,0:06:57.00,Default,,0,0,0,,等我上去\\N{\\fnArial}Wait a minute.\n");
+        ass.push_str("Dialogue: 0,0:06:55.33,0:06:57.00,Default,,0,0,0,,艾米提警局\n");
+        let (out, issues) = format_ass(&ass, &[]);
+        assert!(out.contains(&format!(",Bilingual,0,0,0,0,,等我上去{SEPARATOR}Wait a minute.\n")), "{out}");
+        assert!(out.contains(",Unilingual,0,0,0,0,,艾米提警局\n"), "{out}");
+        let miss: Vec<_> = issues.iter().filter(|i| i.kind == "疑似漏译").collect();
+        assert_eq!(miss.len(), 1, "{issues:?}");
+        assert_eq!(miss[0].src_lines, vec![9]);
+    }
+
     #[test]
     fn letters_only_chinese_side_not_flagged_in_pipeline() {
         // 双语文件、中英分块，中文块里的 G...T... 与英文块配对后不再报漏译
@@ -1096,7 +1264,7 @@ Dialogue: 0,0:00:15.00,0:00:16.00,Default,,0,0,0,,(半角注释)\n";
     #[test]
     fn style_doubts_reported() {
         let ass = "[Events]\n\
-Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,《小红帽》\\N{\\fnArial\\fs30}Snow White?\n\
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,(追踪咒)\\N{\\fnArial\\fs30}Tracking spell.\n\
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,(枪声)(枪声)\n\
 Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,（两天没换的衬衫\n\
 Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,普通台词\n";
@@ -1113,6 +1281,18 @@ Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,普通台词\n";
         assert!(out.contains("0:00:01.00,0:00:02.00,Bilingual,"), "{out}");
         assert!(out.contains("0:00:03.00,0:00:04.00,Unilingual,"), "{out}");
         assert!(out.contains("0:00:05.00,0:00:06.00,Unilingual,"), "{out}");
+    }
+
+    #[test]
+    fn title_only_bilingual_rows_are_not_reported() {
+        // 惊声尖叫4：台词里报出的片名，中文只有书名号，属正常格式，不报「样式存疑(双语)」
+        let ass = "[Events]\n\
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,, 《万圣节前夕》《德州电锯杀人狂》{\\r}\\N{\\fnCronos Pro Subhead\\fs14\\1c&H3CF1F3&}Halloween, Texas Chainsaw,\n\
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,, 《厄夜舞会》{\\r}\\N{\\fnCronos Pro Subhead\\fs14\\1c&H3CF1F3&}Prom Night,\n";
+        let (out, issues) = format_ass(ass, &[]);
+        assert!(!issues.iter().any(|i| i.kind.starts_with("样式存疑")), "{issues:?}");
+        assert!(out.contains(&format!(",Bilingual,0,0,0,0,,《厄夜舞会》{SEPARATOR}Prom Night,\n")), "{out}");
+        assert!(out.contains(&format!(",Bilingual,0,0,0,0,,《万圣节前夕》《德州电锯杀人狂》{SEPARATOR}Halloween, Texas Chainsaw,\n")), "{out}");
     }
 
     #[test]
@@ -1181,3 +1361,199 @@ Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,很好\\N{\\fnArial\\fs30}All 
 
 
 
+
+/// 样式标签 `{...}`：内容不参与任何文字规整；坐标按画布比例换算到输出的 1280×720。
+#[cfg(test)]
+mod override_tag_tests {
+    use super::*;
+
+    /// 1280×720 的原文：坐标无需换算，单看标签内容是否原样保留。
+    const SAME_RES: &str = "PlayResX: 1280\nPlayResY: 720\n";
+
+    /// 校准只有一条对白的字幕，返回 (输出正文, 提示)。`info` 是 [Script Info] 的内容。
+    fn run(info: &str, text: &str) -> (String, Vec<Issue>) {
+        let ass = format!("[Script Info]\n{info}\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\n");
+        let (out, issues) = format_ass(&ass, &[]);
+        let row = out.lines().find(|l| l.starts_with("Dialogue:")).expect("应有一条输出");
+        (row.splitn(10, ',').nth(9).unwrap().to_string(), issues)
+    }
+
+    #[test]
+    fn chinese_row_tags_stay_half_width() {
+        // 行尸走肉 S08E01：标签原样，正文照常换全角标点
+        let (text, _) = run(SAME_RES, "{\\fad(700,700)\\an8\\t(0,500,\\blur0)}注:你好,世界(东京)");
+        assert_eq!(text, "{\\fad(700,700)\\an8\\t(0,500,\\blur0)}注：你好，世界（东京）");
+    }
+
+    #[test]
+    fn chinese_half_of_bilingual_row_keeps_tags() {
+        let (text, _) = run(SAME_RES, "{\\fad(1,2)}你好,\\N{\\fnArial}Hello.");
+        assert_eq!(text, format!("{{\\fad(1,2)}}你好，{SEPARATOR}Hello."));
+    }
+
+    #[test]
+    fn english_text_tags_get_no_extra_space() {
+        // 以前「逗号后补空格」也改了标签：\t(0,500,\blur0) → \t(0,500, \blur0)
+        let (text, _) = run(SAME_RES, "{\\t(0,500,\\blur0)}Hello,world");
+        assert_eq!(text, "{\\t(0,500,\\blur0)}Hello, world");
+    }
+
+    #[test]
+    fn tag_content_is_not_ocr_fixed_or_reported_as_bad_punctuation() {
+        // 字体名里的 -- 和双空格、\t 的加速度 .5 都不是正文，不该改，也不该报标点提示
+        let tag = "{\\fnA--B  C\\t(0,500,.5,\\blur0)}";
+        let (text, issues) = run(SAME_RES, &format!("{tag}你好"));
+        assert_eq!(text, format!("{tag}你好"));
+        assert!(!issues.iter().any(|i| i.kind == PUNCT_ISSUE_KIND), "{issues:?}");
+    }
+
+    #[test]
+    fn rules_spanning_a_tag_still_work() {
+        // 引号跨标签配对、标签后的 l → I（OCR 纠错）都要照旧
+        assert_eq!(run(SAME_RES, "\"{\\i1}你好{\\i0}\"").0, "「{\\i1}你好{\\i0}」");
+        assert_eq!(run(SAME_RES, "{\\i1}l am here").0, "{\\i1}I am here");
+    }
+
+    #[test]
+    fn position_is_scaled_from_default_384x288() {
+        // 没写画布尺寸、或写成 0，播放器都按 384×288：终结者6 的 (192,242) 是底部居中
+        for info in ["", "PlayResX: 0\nPlayResY: 0\n", "PlayResX: 384\nPlayResY: 288\n"] {
+            assert_eq!(run(info, "{\\pos(192,242)}你好").0, "{\\pos(640,605)}你好", "{info:?}");
+        }
+    }
+
+    #[test]
+    fn position_is_scaled_from_declared_resolution() {
+        assert_eq!(run("PlayResX: 1920\nPlayResY: 1080\n", "{\\pos(960,540)}你好").0, "{\\pos(640,360)}你好");
+        assert_eq!(run(SAME_RES, "{\\pos(192.5,242)}你好").0, "{\\pos(192.5,242)}你好");
+    }
+
+    #[test]
+    fn missing_dimension_is_derived_like_libass() {
+        // 只写一边时按 4:3 推另一边；1280 配 1024 是特例
+        assert_eq!(run("PlayResY: 720\n", "{\\pos(480,360)}你好").0, "{\\pos(640,360)}你好");
+        assert_eq!(run("PlayResX: 640\n", "{\\pos(320,240)}你好").0, "{\\pos(640,360)}你好");
+        assert_eq!(run("PlayResX: 1280\n", "{\\pos(640,512)}你好").0, "{\\pos(640,360)}你好");
+        assert_eq!(run("PlayResY: 1024\n", "{\\pos(640,512)}你好").0, "{\\pos(640,360)}你好");
+    }
+
+    #[test]
+    fn move_scales_coordinates_but_not_times() {
+        assert_eq!(
+            run("", "{\\move(192,144,384,288,0,500)\\org(96,72)\\fad(300,300)}你好").0,
+            "{\\move(640,360,1280,720,0,500)\\org(320,180)\\fad(300,300)}你好"
+        );
+        assert_eq!(run("", "{\\move(-192,144,0,0)}你好").0, "{\\move(-640,360,0,0)}你好");
+    }
+
+    #[test]
+    fn rectangular_clip_is_scaled_even_inside_t() {
+        assert_eq!(
+            run("", "{\\clip(0,0,192,144)\\t(0,500,\\iclip(0,0,384,288))}你好").0,
+            "{\\clip(0,0,640,360)\\t(0,500,\\iclip(0,0,1280,720))}你好"
+        );
+    }
+
+    #[test]
+    fn malformed_or_vector_coordinates_are_left_alone() {
+        for tag in ["{\\pos(192)}", "{\\pos(a,b)}", "{\\pos(192,242}", "{\\clip(m 0 0 l 10 10)}", "{\\pos（192，242）}"] {
+            assert_eq!(run("", &format!("{tag}你好")).0, format!("{tag}你好"));
+        }
+    }
+
+    #[test]
+    fn position_text_outside_tags_is_not_scaled() {
+        assert_eq!(run("", "代码\\pos(192,242)").0, "代码\\pos（192，242）");
+    }
+
+    #[test]
+    fn english_half_drops_leftover_font_size() {
+        // 冰雪奇缘等：分隔符后面还跟着 {\fs14}，把统一的 24 号英文压成了 14 号
+        let (text, _) = run(SAME_RES, "你好\\N{\\fnX}{\\b0}{\\fs14}{\\shad1}Hello.");
+        assert_eq!(text, format!("你好{SEPARATOR}{{\\b0}}{{\\shad1}}Hello."));
+        let (text, _) = run(SAME_RES, "你好\\N{\\fnX}{\\fs14\\i1}Hello, {\\fs+2}you.");
+        assert_eq!(text, format!("你好{SEPARATOR}{{\\i1}}Hello, you."));
+    }
+
+    #[test]
+    fn ordinary_text_drops_font_size() {
+        assert_eq!(run("", "{\\fs28}这座岛").0, "这座岛");
+        // 只有 \an8 的注释不算特意排版
+        assert_eq!(run("", "{\\an8\\fs18\\b1}爱琴海中的岛民").0, "{\\an8\\b1}爱琴海中的岛民");
+        // 行内小字连同恢复默认的 {\fs} 一起去掉
+        assert_eq!(run("", "地区{\\fs14}[英国南部]{\\fs}").0, "地区[英国南部]");
+    }
+
+    #[test]
+    fn positioned_dialogue_with_bracket_tag_uses_default_size() {
+        // 终结者6 / 巨齿鲨：外语台词带 \pos，但它是台词，不是画面文字；位置保留
+        assert_eq!(run("", "{\\fs14\\pos(192,242)}[外语] 天呐").0, "{\\pos(640,605)}[外语] 天呐");
+        assert_eq!(
+            run("", "{\\fs14\\pos(192,242)}- [外语] 甲 - [外语] 乙").0,
+            "{\\pos(640,605)}- [外语] 甲 - [外语] 乙"
+        );
+    }
+
+    #[test]
+    fn positioned_screen_text_scales_font_size() {
+        assert_eq!(run("", "{\\fs18\\pos(192,144)}工牌").0, "{\\fs45\\pos(640,360)}工牌");
+        assert_eq!(
+            run("", "{\\fs4\\move(0,0,192,144)\\t(0,1500,\\fs36)}哥谭").0,
+            "{\\fs10\\move(0,0,640,360)\\t(0,1500,\\fs90)}哥谭"
+        );
+        // 大画布要缩小，字号看高度比例
+        assert_eq!(
+            run("PlayResX: 1920\nPlayResY: 1080\n", "{\\fs90\\pos(960,540)}白令海").0,
+            "{\\fs60\\pos(640,360)}白令海"
+        );
+    }
+
+    #[test]
+    fn positioned_screen_text_keeps_relative_and_reset_sizes() {
+        // \fs+2（相对）和 \fs（恢复默认）与画布无关，不换算
+        assert_eq!(
+            run("", "{\\pos(192,144)\\fs+2}甲{\\fs-1}乙{\\fs}丙").0,
+            "{\\pos(640,360)\\fs+2}甲{\\fs-1}乙{\\fs}丙"
+        );
+    }
+
+    #[test]
+    fn scale_and_spacing_tags_are_not_mistaken_for_font_size() {
+        assert_eq!(run("", "{\\fscx130\\fscy90\\fsp2\\fs18}你好").0, "{\\fscx130\\fscy90\\fsp2}你好");
+        assert_eq!(
+            run("", "{\\pos(192,144)\\fscx130\\fsp2\\fs18}工牌").0,
+            "{\\pos(640,360)\\fscx130\\fsp2\\fs45}工牌"
+        );
+    }
+
+    #[test]
+    fn dropping_a_size_tag_leaves_the_visible_text_intact() {
+        // 去标签在文字规整之后：标签后的 l → I 照常纠正；两侧空格不会并成双空格而误报标点
+        assert_eq!(run(SAME_RES, "{\\fs14}l am here").0, "I am here");
+        let (text, issues) = run(SAME_RES, "{\\fs14} 你 {\\fs20} 好");
+        assert_eq!(text, "你 好");
+        assert!(!issues.iter().any(|i| i.kind == PUNCT_ISSUE_KIND), "{issues:?}");
+    }
+
+    #[test]
+    fn font_size_text_outside_tags_is_kept() {
+        assert_eq!(run("", "代码\\fs14写法").0, "代码\\fs14写法");
+    }
+
+    #[test]
+    fn calibrating_the_output_again_does_not_resize_screen_text() {
+        let ass = "[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\fs18\\pos(192,144)}工牌\n";
+        let (once, _) = format_ass(ass, &[]);
+        assert!(once.contains("{\\fs45\\pos(640,360)}工牌\n"), "{once}");
+        assert_eq!(format_ass(&once, &[]).0, once);
+    }
+
+    #[test]
+    fn calibrating_the_output_again_does_not_move_it() {
+        let ass = "[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(192,242)}你好\n";
+        let (once, _) = format_ass(ass, &[]);
+        let (twice, _) = format_ass(&once, &[]);
+        assert!(once.contains("{\\pos(640,605)}你好\n"), "{once}");
+        assert_eq!(once, twice);
+    }
+}

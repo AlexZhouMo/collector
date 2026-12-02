@@ -24,7 +24,8 @@ impl Style {
 /// 归类时拿不准、需要人工判断的情形（不自动改，只在结果列表提示）。
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Doubt {
-    /// 双语行的中文段被《》或括号完整包裹：按双语归类，但它也可能是标题/注释。
+    /// 双语行的中文段被圆括号或方括号完整包裹：按双语归类，但它也可能是注释。
+    /// 只有书名号的（台词里报出的书名、片名）是正常写法，不算。
     BilingualWrapped,
     /// 单行由多段包裹拼成：`(枪声)(枪声)`。
     MultiSegment,
@@ -134,7 +135,9 @@ fn shape(visible: &str) -> Shape {
 pub fn classify(zh: &str, has_en: bool) -> Classified {
     let sh = shape(&strip_override_tags(zh));
     if has_en {
-        let doubt = matches!(sh, Shape::Whole(_)).then_some(Doubt::BilingualWrapped);
+        // 中文只有书名（`《厄夜舞会》` / `Prom Night,`）是台词里报出的书名，正常写法，不提示
+        let doubt = matches!(sh, Shape::Whole(Family::Round | Family::Square))
+            .then_some(Doubt::BilingualWrapped);
         return Classified { style: Style::Bilingual, doubt };
     }
     let (style, doubt) = match sh {
@@ -260,8 +263,15 @@ mod tests {
 
     #[test]
     fn wrapped_chinese_with_english_is_bilingual_but_doubtful() {
-        check(&["《小红帽》", "（追踪咒）", "[咒语]", "{\\be1}【砰】"],
+        check(&["（追踪咒）", "[咒语]", "{\\be1}【砰】"],
             true, Style::Bilingual, Some(Doubt::BilingualWrapped));
+    }
+
+    #[test]
+    fn title_only_chinese_with_english_is_normal_bilingual() {
+        // 台词里报出的书名（《厄夜舞会》 / Prom Night,）是正常写法，不提示
+        check(&["《小红帽》", "{\\an8}《厄夜舞会》", " 《白雪公主》 ", "《万圣节前夕》《德州电锯杀人狂》"],
+            true, Style::Bilingual, None);
     }
 
     #[test]

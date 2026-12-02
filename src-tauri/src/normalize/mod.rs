@@ -7,6 +7,7 @@ pub mod special_chars;
 pub mod punct;
 pub mod dialogue;
 pub mod classify;
+pub mod tags;
 pub mod subfill;
 
 use crate::error::AppResult;
