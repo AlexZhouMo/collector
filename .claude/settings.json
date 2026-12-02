@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/post-build-clean.mjs\"",
+            "timeout": 300,
+            "statusMessage": "编译后清理…"
+          }
+        ]
+      }
+    ]
+  }
+}

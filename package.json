@@ -10,8 +10,10 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "npm run fetch:ffmpeg && tauri build",
+    "posttauri:build": "npm run clean:post",
     "deploy:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy.ps1",
     "clean:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy.ps1 -CleanOnly",
+    "clean:post": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy.ps1 -PostBuild",
     "fetch:ffmpeg": "node scripts/fetch-ffmpeg.mjs"
   },
   "dependencies": {

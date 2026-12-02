@@ -5,6 +5,15 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1 -DryRun    # list what cleanup would delete
 #   powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1 -KeepCache # keep cargo cache (faster next build)
 #   powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1 -NoStart   # do not launch the app
+#   powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1 -PostBuild # cleanup after any other build
+#
+# -PostBuild is the cleanup that runs after every other build (cargo build/check/test, vite build,
+# npm run tauri:build; scripts/post-build-clean.mjs runs it after builds Claude starts). It
+# always removes the leftovers nothing reads during development (dist, release pdb/seed copy...;
+# installer bundles are kept), but keeps the incremental caches (target\debug and the release deps/build/.fingerprint)
+# while C: has at least -MinFreeGB free, so the next build stays fast. Below that it removes them
+# too. It does nothing while a build is running, and keeps target\debug while `tauri dev` or a
+# debug collector.exe is running. Combine with -DryRun to preview.
 #
 # The app is run straight from src-tauri\target\release\collector.exe, so "deploy" means
 # replacing that exe. After a successful build everything in the build tree that the running
@@ -21,7 +30,9 @@ param(
     [switch]$CleanOnly,
     [switch]$DryRun,
     [switch]$KeepCache,
-    [switch]$NoStart
+    [switch]$NoStart,
+    [switch]$PostBuild,
+    [int]$MinFreeGB = 8
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,10 +47,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $Root "src-tauri\tauri.conf.json")))
 }
 
 # Paths that are safe to delete after a build. Nothing else is ever touched.
+$DebugDir = Join-Path $Target "debug"        # cargo check / test / tauri dev output
 $Junk = @(
     $Dist,                                   # frontend bundle, already embedded in the exe
-    (Join-Path $Target  "debug"),            # cargo check / tauri dev output
-    (Join-Path $Release "bundle"),           # installer bundles
     (Join-Path $Release "incremental"),
     (Join-Path $Release "examples"),
     (Join-Path $Release "collector.d"),
@@ -51,9 +61,34 @@ $Junk = @(
     # Left over from before ffprobe was dropped (ffmpeg now probes); no longer produced by builds.
     (Join-Path $Release "ffprobe.exe")
 )
-if (-not $KeepCache) {
-    # Cargo intermediates. .fingerprint must go together with deps/build.
-    $Junk += (Join-Path $Release "deps"), (Join-Path $Release "build"), (Join-Path $Release ".fingerprint")
+# Cargo intermediates. .fingerprint must go together with deps/build.
+$ReleaseCache = @((Join-Path $Release "deps"), (Join-Path $Release "build"), (Join-Path $Release ".fingerprint"))
+
+function Get-FreeGB { [math]::Round((Get-PSDrive -Name ([IO.Path]::GetPathRoot($Root).Substring(0, 1))).Free / 1GB, 2) }
+
+if ($PostBuild) {
+    # Never clean under a running build: cargo/rustc, or node running `tauri build` / `vite build`.
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name='cargo.exe' OR Name='rustc.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue)
+    $busy = @($procs | Where-Object { $_.Name -ne "node.exe" -or $_.CommandLine -match '(tauri|vite)(\.js|\.cmd)?"?\s+build' })
+    if ($busy.Count -gt 0) {
+        "Post-build cleanup skipped: a build is running ({0})." -f (($busy | ForEach-Object Name | Sort-Object -Unique) -join ", ")
+        exit 0
+    }
+    $devRunning = @($procs | Where-Object { $_.Name -eq "node.exe" -and $_.CommandLine -match 'tauri(\.js|\.cmd)?"?\s+dev' }).Count -gt 0 -or
+        @(Get-Process collector -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($DebugDir + "\", [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    $free = Get-FreeGB
+    if ($free -lt $MinFreeGB) {
+        "C: has $free GB free (< $MinFreeGB GB): build caches are removed too; the next build is a full one."
+        $Junk += $ReleaseCache
+        if ($devRunning) { "  target\debug kept: tauri dev / a debug build is running." } else { $Junk += $DebugDir }
+    } else {
+        "C: has $free GB free (>= $MinFreeGB GB): build caches kept for fast rebuilds."
+    }
+} else {
+    # Installer bundles: deploy runs the exe in place. -PostBuild keeps them, since a build that
+    # produced them (npm run tauri:build) was asked for an installer.
+    $Junk += (Join-Path $Release "bundle"), $DebugDir
+    if (-not $KeepCache) { $Junk += $ReleaseCache }
 }
 
 function Get-SizeBytes([string]$Path) {
@@ -106,7 +141,7 @@ function Stop-App {
     Start-Sleep -Seconds 1
 }
 
-$build = -not ($CleanOnly -or $DryRun)
+$build = -not ($CleanOnly -or $DryRun -or $PostBuild)
 
 if ($build) {
     Import-MsvcEnv
