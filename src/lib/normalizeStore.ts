@@ -3,8 +3,7 @@
 // 后端命令在独立线程跑完并全局 emit 进度；此 store 持有任务 Promise 与最新进度/结果。
 import { api } from "./ipc";
 import type { SubReport, ArchiveReport, FillReport } from "./ipc";
-import { esc } from "./escape";
-import { nameCollator } from "./displayPath";
+import { esc, nameCollator } from "./format";
 import { icon } from "./icons";
 
 export type TaskKey = "subtitle" | "comic" | "subfill";

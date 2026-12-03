@@ -12,7 +12,7 @@
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::library::paths;
-use crate::maintenance::category_rank;
+use crate::data::maintenance::category_rank;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};

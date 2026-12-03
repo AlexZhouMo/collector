@@ -1,8 +1,8 @@
 import { api } from "../lib/ipc";
 import type { LineEdit, SubIssue } from "../lib/ipc";
-import { esc } from "../lib/escape";
+import { esc } from "../lib/format";
 import { showToast } from "./Toast";
-import { validateRows, type RowInput, type RowProblem } from "../lib/subtitleValidate";
+import { validateRows, type RowInput, type RowProblem } from "../lib/validate";
 import { kindColor, updateFileIssues } from "../lib/normalizeStore";
 
 interface OpenOpts {

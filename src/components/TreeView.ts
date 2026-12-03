@@ -1,12 +1,9 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { MediaItem } from "../lib/ipc";
-import type { TreeNode } from "../lib/videoTree";
-import { findNode } from "../lib/videoTree";
-import { esc } from "../lib/escape";
-import { displayTitle } from "../lib/displayTitle";
+import { findNode, type TreeNode } from "../lib/tree";
+import { esc, displayTitle, nameCollator } from "../lib/format";
 import { icon } from "../lib/icons";
 import { FOLDER_SVG } from "./FolderView";
-import { nameCollator } from "../lib/displayPath";
 
 /**
  * 树视图：左侧可展开目录树，右侧显示选中节点的视频海报。

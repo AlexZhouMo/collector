@@ -1,9 +1,21 @@
-use crate::normalize::special_chars::{clean_special, has_garbled, restore_big5_punct, strip_invisible};
-use crate::normalize::punct::{cn_punct, en_marks, en_punct};
-use crate::normalize::dialogue::{regularize_dash, regularize_markers};
-use crate::normalize::classify::{classify, normalize_note, normalize_title, strip_space_before_title_mark, Style};
-use crate::normalize::tags::{is_positioned, mask_tags, remove_font_size, scale_font_size, scale_tag_coords, script_resolution, with_tags_protected, OUTPUT_RES};
-use crate::normalize::subtitle_check::{check_timeline_cross, check_monolingual, check_song_symbol, has_latin, is_tagged_dialogue, LEGACY_SONG_MARK, SONG_MARK};
+//! 字幕校准：解析 ASS、按样式规整文字、统一画布与字号，输出质检问题。
+//! 子模块：check（质检）、classify（样式分类）、dialogue / punct / special_chars / tags（文字规整）、
+//! encoding（读取并识别编码）、fill（射手网批量下载）。
+pub mod check;
+pub mod classify;
+pub mod dialogue;
+pub mod encoding;
+pub mod fill;
+pub mod punct;
+pub mod special_chars;
+pub mod tags;
+
+use self::special_chars::{clean_special, has_garbled, restore_big5_punct, strip_invisible};
+use self::punct::{cn_punct, en_marks, en_punct};
+use self::dialogue::{regularize_dash, regularize_markers};
+use self::classify::{classify, normalize_note, normalize_title, strip_space_before_title_mark, Style};
+use self::tags::{is_positioned, mask_tags, remove_font_size, scale_font_size, scale_tag_coords, script_resolution, with_tags_protected, OUTPUT_RES};
+use self::check::{check_timeline_cross, check_monolingual, check_song_symbol, has_latin, is_tagged_dialogue, LEGACY_SONG_MARK, SONG_MARK};
 
 // ---- 统一样式参数（PlayRes 1280×720）----
 // 字体只用各平台常见的：中文微软雅黑（Windows 自带），英文 Arial（几乎所有系统自带）。
@@ -151,6 +163,7 @@ fn unify_same_row_sep(text: &str) -> String {
 /// - 一条含中文、另一条只有英文（`is_separated_zh_en`）；
 /// - 两条都没有中文（中文块里也是字母数字，如 `G...T...` / `Golf... Tango...`）：
 ///   按所在的块判断谁属于中文块（`zh_block_side`），分不清就不动。
+///
 /// 同语言的中文重复、三条及以上同轴的保持原样，避免误并。
 fn pair_up_separated(ds: Vec<Dialogue>) -> Vec<Dialogue> {
     use std::collections::HashMap;
@@ -1255,7 +1268,7 @@ Dialogue: 0,0:00:15.00,0:00:16.00,Default,,0,0,0,,(半角注释)\n";
         // 四种样式参数各不相同（Note 略小浅灰、Title 加粗、Bilingual 离底边更近）
         let params = |name: &str| style_lines.iter()
             .find(|l| l.starts_with(&format!("Style: {name},")))
-            .map(|l| l.splitn(2, ',').nth(1).unwrap().to_string()).unwrap();
+            .map(|l| l.split_once(',').unwrap().1.to_string()).unwrap();
         assert_ne!(params("Unilingual"), params("Note"));
         assert_ne!(params("Unilingual"), params("Title"));
         assert_ne!(params("Bilingual"), params("Unilingual"));

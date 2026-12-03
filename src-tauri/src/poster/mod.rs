@@ -1,8 +1,9 @@
 //! 海报自动抓取：TMDB 搜索 → 下载 → 统一压缩 → 存盘。
 //!
-//! 由影视编辑框的「自动抓取」按单条触发（见 lib.rs `fetch_poster_for`）：只返回新封面路径，
+//! 由影视编辑框的「自动抓取」按单条触发（见 commands.rs `fetch_poster_for`）：只返回新封面路径，
 //! 不直接改库，和「选择图片」一样等用户点保存时才落库。
 pub mod parse;
+pub mod commands;
 pub mod tmdb;
 pub mod image_proc;
 

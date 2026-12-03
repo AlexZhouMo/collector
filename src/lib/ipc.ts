@@ -14,7 +14,7 @@ export interface MediaItem {
 export interface PageInfo { name: string; w: number; h: number; }
 export interface VolumeInfo { vol_no: number; label: string; zip_path: string; }
 
-interface SubIssue { line: number; kind: string; text: string; start: string; end: string; src_lines: number[]; }
+export interface SubIssue { line: number; kind: string; text: string; start: string; end: string; src_lines: number[]; }
 export interface SubReport { file: string; issues: SubIssue[]; }
 /** 设置 → 服务管理里的第三方服务（与后端 Service 枚举一致）。 */
 export type Service = "tmdb" | "assrt";
@@ -26,7 +26,6 @@ export interface FillReport {
   failed: { file: string; reason: string }[];
   aborted: string | null;
 }
-export type { SubIssue };
 export interface ContextLine { lineNo: number; start: string; end: string; text: string; isTarget: boolean; }
 export interface LineEdit { lineNo: number; start: string; end: string; text: string; deleted?: boolean; }
 
@@ -45,6 +44,7 @@ export interface ImportReport {
 }
 
 export const api = {
+  appReady: () => invoke<boolean>("app_ready"),
   setRoot: (kind: string, path: string) => invoke<void>("set_root", { kind, path }),
   getRoot: (kind: string) => invoke<string | null>("get_root", { kind }),
   listMedia: (kind: string) => invoke<MediaItem[]>("list_media", { kind }),
@@ -75,7 +75,7 @@ export const api = {
   setSubtitleInputDir: (path: string) => invoke<void>("set_subtitle_input_dir", { path }),
   subtitleOutputDir: () => invoke<string>("subtitle_output_dir"),
   openSubtitleOutputDir: () => invoke<void>("open_subtitle_output_dir"),
-  archiveComics: () => invoke<ArchiveReport[]>("archive_comics_cmd"),
+  archiveComics: () => invoke<ArchiveReport[]>("archive_comics"),
   mediaUpdate: (id: number, category: string, categoryPath: string, title: string,
     coverPath: string | null, description: string | null) =>
     invoke<void>("media_update", { id, category, categoryPath, title, coverPath, description }),

@@ -1,4 +1,6 @@
 pub mod model;
+pub mod commands;
+pub mod folders;
 pub mod paths;
 
 use crate::db::Db;
@@ -19,7 +21,7 @@ pub fn update_item(db: &Db, id: i64, it: &ScannedItem) -> AppResult<()> {
     Ok(())
 }
 
-/// 按 id 删除 media 表的一条条目（视频删除专用）。comic/game 的删除由 lib.rs 的 delete_media_kind_row 处理。
+/// 按 id 删除 media 表的一条条目（视频删除专用）。comic/game 的删除由 library/commands.rs 的 delete_media_kind_row 处理。
 pub fn delete_item(db: &Db, id: i64) -> AppResult<()> {
     let conn = db.0.lock().unwrap();
     conn.execute("DELETE FROM media WHERE id=?1", params![id])

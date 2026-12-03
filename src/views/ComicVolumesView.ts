@@ -1,6 +1,6 @@
 import { api } from "../lib/ipc";
 import type { MediaItem, VolumeInfo } from "../lib/ipc";
-import { esc } from "../lib/escape";
+import { esc } from "../lib/format";
 import { icon } from "../lib/icons";
 
 export async function ComicVolumesView(

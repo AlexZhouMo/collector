@@ -1,3 +1,5 @@
+// 展示用的格式化工具：HTML 转义、标题与路径的展示形式、名称排序。
+
 /** 是否运行在 Windows（WebView2 的 UA 含 "Windows"；macOS WKWebView 为 "Macintosh"）。 */
 const IS_WINDOWS = /windows/i.test(navigator.userAgent);
 
@@ -32,3 +34,16 @@ export const nameCollator = {
     return ga !== gb ? ga - gb : collator.compare(a, b);
   },
 };
+
+/** 去掉开头的年份前缀（[YYYY]. 或裸 YYYY.），仅供面板展示。
+ *  保留片名中间/结尾数字（如「玩命快递3」「铁血战士2010」不变）。
+ *  空结果回退原 title，防意外清空。 */
+export function displayTitle(title: string): string {
+  const t = title.replace(/^\[(\d{4})\]\.?/, "").replace(/^(\d{4})\./, "").trim();
+  return t || title;
+}
+
+/** 转义 HTML 特殊字符，用于安全地插入 innerHTML 文本内容。 */
+export function esc(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}

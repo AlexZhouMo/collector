@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, type Service, type TransferKey } from "../lib/ipc";
 import { showToast } from "../components/Toast";
 import { progressBar } from "../components/ProgressBar";
-import { esc } from "../lib/escape";
+import { esc } from "../lib/format";
 import { icon } from "../lib/icons";
 
 // 视频三分类：settings key 前缀（后端拼 _root）+ 显示名

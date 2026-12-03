@@ -2,11 +2,12 @@
 //! 前端 <video> + hls.js 走 MSE 播放（Chromium 无原生 HLS）。
 //! - AC-3 音轨在 Windows 上被静音——转 AAC；其他音频保持 copy。
 //! - HLS 段边转边写，首段（~2s）就绪即可起播；缓存复用，磁盘由 LRU 管理。
-//! - 文件从 webview 到磁盘的通道：见 [lib.rs](../lib.rs.html) 的 `register_uri_scheme_protocol("hls", ...)`
+//! - 文件从 webview 到磁盘的通道：见 `hls_protocol.rs`
 //!   自定义 URI 协议 handler（Tauri asset 协议对 fetch 返 404，本地 HTTP server 被
 //!   WebView2 拦截，所以自建 URI 协议）。
 pub mod transcode;
 pub mod ffmpeg_paths;
+pub mod hls_protocol;
 
 use crate::error::{AppError, AppResult};
 use serde::Serialize;
@@ -142,7 +143,7 @@ fn wait_first_segment(
 
 /// 打开视频：完整 HLS 缓存复用则直接返回 playlist 文件名；否则后台 spawn ffmpeg
 /// 增量写 HLS segments，**等首段就绪后**返回 playlist 文件名——hls.js 会周期性 refetch
-/// 直到看到 `#EXT-X-ENDLIST`。前端拼 `http://hls.localhost/<文件名>` 走 lib.rs 里的
+/// 直到看到 `#EXT-X-ENDLIST`。前端拼 `http://hls.localhost/<文件名>` 走 hls_protocol.rs 里的
 /// 自定义 URI 协议 handler。
 ///
 /// `async`：在线程池上执行。同步命令跑在主线程，探测/等首段期间整个窗口会卡住。
@@ -225,7 +226,7 @@ pub fn player_open(
     };
 
     // 返回文件名——前端拼成 `http://hls.localhost/<file_name>`（自定义 URI 协议，
-    // 见 lib.rs `register_uri_scheme_protocol("hls", ...)`）。
+    // 见 hls_protocol.rs）。
     // 不用 asset 协议：那个对 `<img>` 加载 OK，对 fetch/XHR 返 404（WebView2 里 media
     // 加载与 fetch 走不同路径）。hls.js 靠 fetch 加载 manifest/段，必须自定义协议。
     let src = file_name_of(&playlist_path)?;

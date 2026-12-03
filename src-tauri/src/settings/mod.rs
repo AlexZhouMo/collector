@@ -1,6 +1,9 @@
+//! settings 表（键值）的读写。
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use rusqlite::params;
+
+pub mod commands;
 
 pub fn set(db: &Db, key: &str, value: &str) -> AppResult<()> {
     let conn = db.0.lock().unwrap();
@@ -25,6 +28,32 @@ pub fn get(db: &Db, key: &str) -> AppResult<Option<String>> {
         rusqlite::Error::QueryReturnedNoRows => Ok(None),
         other => Err(AppError::Db(other.to_string())),
     })
+}
+
+/// 设置 → 服务管理里的第三方服务。Key 存 settings 表，注册页网址固定在后端，
+/// 前端只能选服务，不能传任意地址进来。
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Service {
+    /// TMDB：影视编辑框「自动抓取」海报
+    Tmdb,
+    /// 射手网(伪)：工具箱「下载字幕」
+    Assrt,
+}
+
+impl Service {
+    pub fn setting_key(self) -> &'static str {
+        match self {
+            Service::Tmdb => "tmdb_api_key",
+            Service::Assrt => "assrt_api_key",
+        }
+    }
+    pub fn signup_url(self) -> &'static str {
+        match self {
+            Service::Tmdb => "https://www.themoviedb.org/signup",
+            Service::Assrt => "https://secure.assrt.net/user/register.xml",
+        }
+    }
 }
 
 #[cfg(test)]

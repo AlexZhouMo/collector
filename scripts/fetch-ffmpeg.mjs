@@ -100,7 +100,10 @@ function fetchWin() {
   download(`https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-${arch}-lgpl.zip`, zip);
   const unzipDir = join(tmpdir(), 'ff_win');
   rmSync(unzipDir, { recursive: true, force: true });
-  execFileSync('unzip', ['-o', zip, '-d', unzipDir], { stdio: 'inherit' });
+  mkdirSync(unzipDir, { recursive: true });
+  // 全新 Windows 没有 unzip（常见的 unzip 来自 Git for Windows）；系统自带的 tar.exe（Win10 1803+）能解 zip。
+  const tar = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  execFileSync(tar, ['-xf', zip, '-C', unzipDir], { stdio: 'inherit' });
   // 结构：<解压顶层目录>/bin/ffmpeg.exe（另有 ffprobe/ffplay，用不到），递归查找以容错层级差异
   for (const name of ['ffmpeg']) {
     const src = findExecutable(unzipDir, name);

@@ -1,14 +1,11 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { MediaItem } from "../lib/ipc";
-import type { TreeNode } from "../lib/videoTree";
-import { findNode } from "../lib/videoTree";
-import { esc } from "../lib/escape";
-import { displayTitle } from "../lib/displayTitle";
+import { findNode, type TreeNode } from "../lib/tree";
+import { esc, displayTitle, nameCollator } from "../lib/format";
 import { attachInlineRename } from "./InlineRename";
 import { showContextMenu } from "./ContextMenu";
 import { api } from "../lib/ipc";
 import { showToast } from "./Toast";
-import { nameCollator } from "../lib/displayPath";
 
 /**
  * 大号文件夹图形（类似系统资源管理器的"大图标"）：后板+标签页、露出的纸张、前盖三层。

@@ -1,5 +1,7 @@
+pub mod pack;
+
 use crate::error::AppResult;
-use crate::normalize::comic_pack::{natural_key, pack_images_to_zip};
+use crate::normalize::comic_archive::pack::{natural_key, pack_images_to_zip};
 use crate::util::junk;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -153,7 +155,7 @@ pub fn plan_volumes(vol_dirs: &[PathBuf]) -> Vec<VolumePlan> {
 
 /// 遍历漫画根，识别并归档所有卷。共享状态 shared 记录原子进度（供轮询线程读取）。
 /// 幂等：目标 Vol_XX.zip 已存在则跳过（跳过时仍补加该卷图片数到 done_images）。单卷失败只记该卷，不中断整批。
-pub fn archive_comics(root: &Path, shared: &ArchiveShared) -> Vec<ArchiveReport> {
+pub fn run_comic_archive(root: &Path, shared: &ArchiveShared) -> Vec<ArchiveReport> {
     let vol_dirs = find_volume_dirs(root);
     let plans = plan_volumes(&vol_dirs);
     let vol_img_counts: Vec<usize> = plans.iter().map(|p| collect_images(&p.dir).len()).collect();
@@ -243,7 +245,7 @@ fn collect_images(dir: &Path) -> Vec<PathBuf> {
 
 /// 遍历配置的漫画根目录、自动归档。emit "comic-archive-progress" {done,total}。
 #[tauri::command]
-pub async fn archive_comics_cmd(
+pub async fn archive_comics(
     app: tauri::AppHandle,
     db: tauri::State<'_, crate::db::Db>,
 ) -> AppResult<Vec<ArchiveReport>> {
@@ -271,7 +273,7 @@ pub async fn archive_comics_cmd(
 
     let work_shared = shared.clone();
     let reports = tauri::async_runtime::spawn_blocking(move || {
-        archive_comics(Path::new(&root), &work_shared)
+        run_comic_archive(Path::new(&root), &work_shared)
     })
     .await
     .map_err(|e| crate::error::AppError::Other(format!("join: {e}")))?;
@@ -345,7 +347,7 @@ mod tests {
         touch_img(&root.join("海贼王/第01卷"), "2.png");
         touch_img(&root.join("海贼王/第02卷"), "1.png");
         let shared = ArchiveShared::new();
-        let reports = archive_comics(root, &shared);
+        let reports = run_comic_archive(root, &shared);
         assert_eq!(reports.len(), 2);
         assert!(reports.iter().all(|r| r.status == "成功"));
         assert!(root.join("海贼王/Vol_01.zip").is_file());
@@ -363,7 +365,7 @@ mod tests {
         touch_img(&root.join("A/vol1"), "1.png");
         fs::write(root.join("A/Vol_01.zip"), b"OLD").unwrap();
         let shared = ArchiveShared::new();
-        let reports = archive_comics(root, &shared);
+        let reports = run_comic_archive(root, &shared);
         assert_eq!(reports.len(), 1);
         assert!(reports[0].status.contains("跳过"));
         assert_eq!(fs::read(root.join("A/Vol_01.zip")).unwrap(), b"OLD");
@@ -377,7 +379,7 @@ mod tests {
         fs::write(root.join("B/vol1/bad.png"), b"not an image").unwrap();
         touch_img(&root.join("B/vol2"), "1.png");
         let shared = ArchiveShared::new();
-        let reports = archive_comics(root, &shared);
+        let reports = run_comic_archive(root, &shared);
         assert_eq!(reports.len(), 2);
         let bad = reports.iter().find(|r| r.vol == "Vol_01").unwrap();
         assert!(bad.status.starts_with("失败"));
@@ -394,7 +396,7 @@ mod tests {
         touch_img(&root.join("海贼王/第02卷"), "1.png");
         touch_img(&root.join("火影/vol1"), "1.png");
         let shared = ArchiveShared::new();
-        let reports = archive_comics(root, &shared);
+        let reports = run_comic_archive(root, &shared);
         assert!(reports.iter().all(|r| r.status == "成功"));
         let snap = shared.snapshot();
         assert_eq!(snap.total_images, 4);
@@ -411,7 +413,7 @@ mod tests {
         touch_img(&root.join("A/vol1"), "2.png");
         std::fs::write(root.join("A/Vol_01.zip"), b"OLD").unwrap();
         let shared = ArchiveShared::new();
-        let reports = archive_comics(root, &shared);
+        let reports = run_comic_archive(root, &shared);
         assert!(reports[0].status.contains("跳过"));
         let snap = shared.snapshot();
         assert_eq!(snap.total_images, 2);
@@ -426,7 +428,7 @@ mod tests {
         std::fs::write(root.join("B/vol1/bad.png"), b"not an image").unwrap();
         touch_img(&root.join("B/vol2"), "1.png");
         let shared = ArchiveShared::new();
-        let reports = archive_comics(root, &shared);
+        let reports = run_comic_archive(root, &shared);
         assert!(reports.iter().any(|r| r.status.starts_with("失败")));
         let snap = shared.snapshot();
         assert_eq!(snap.done_images, snap.total_images);

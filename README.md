@@ -28,38 +28,84 @@ Collector 是一款跨平台（macOS + Windows）的本地素材管理器，用�
 
 ## 开发依赖
 
-- **Node.js**（前端构建 / Tauri CLI）
+- **Node.js**（前端构建 / Tauri CLI，20.19+ 或 22.12+）
 - **Rust**（后端）
+- **C/C++ 工具链**：Windows 是 Visual Studio Build Tools（MSVC + Windows SDK；ARM64 还要 Clang 组件——`ring` crate 在 aarch64 上需要 clang 编译）；macOS 是 Xcode 命令行工具
+- **WebView2**（Windows 11 自带）
 - **ffmpeg**（视频转码与时长/音轨探测，只需 `ffmpeg` 一个二进制，不再需要 ffprobe）
   - 已内置：macOS `.app` 与 Windows 安装包均随包自带 ffmpeg，终端用户**无需自行安装**。
-  - 开发/打包：构建前运行 `npm run fetch:ffmpeg` 自动下载对应平台二进制到 `src-tauri/bin/`（不入 git）；`npm run tauri:build` 会自动前置执行。Windows 使用 BtbN 的 LGPL 静态构建（约 80 MB）。
+  - 开发/打包：构建前自动下载对应平台二进制到 `src-tauri/bin/`（不入 git），也可手动 `npm run fetch:ffmpeg`。Windows 使用 BtbN 的 LGPL 静态构建（约 80 MB）。
 - **Windows 运行库**：`src-tauri/.cargo/config.toml` 让 MSVC 目标静态链接 C/C++ 运行库（`+crt-static`），程序不依赖 VC++ 运行库，没装 VC++ 运行库的电脑也不会报「找不到 MSVCP140.dll」（射手网字幕解压用的 `unrar` 含 C++ 代码，动态链接时会依赖它）。
-- **Windows ARM64 额外需要**：Visual Studio Build Tools（C++ 工作负载，含 Clang 组件——`ring` crate 在 aarch64 上需要 clang 编译）。
+
+以上都不用手动装：`setup` 脚本只装缺的部分，并选最小的安装方式（rustup minimal profile、只含 C++ 编译器的 Build Tools、便携版 Node，不装 Homebrew / 完整 Xcode）。一切就绪时它什么都不输出。
+
+| | Windows | macOS |
+|---|---|---|
+| 全新系统（还没有 Node） | 双击 `scripts\setup.cmd` | `bash scripts/setup.sh` |
+| 之后 | `npm run setup`（编译前也会自动执行） | 同左 |
+| 只看会装什么 | `npm run setup -- --dry-run` | 同左 |
+
+Windows 上只有安装 Build Tools 那一步需要管理员确认（一次 UAC）；macOS 安装命令行工具时，若 `sudo` 需要密码，会弹出系统的安装对话框，点「安装」即可。
 
 ## 快速开始
 
 ```bash
-# 安装前端依赖
-npm install
-
 # 开发模式（热重载）
 npm run tauri:dev
 
-# 构建生产包（会自动前置 npm run fetch:ffmpeg 下载 ffmpeg）
+# 构建生产包
 npm run tauri:build
 ```
+
+每次编译都会**先**自动补齐依赖（setup）、**后**自动清理（失败也清理），按当前系统选择对应脚本，统一入口是 `scripts/lifecycle.mjs`：
+
+| 命令 | 编译前 | 编译后 |
+|---|---|---|
+| `npm run build` | `prebuild` → setup | `postbuild` → 清理 |
+| `npm run tauri:dev` / `tauri:build` | `lifecycle.mjs wrap` → setup | 清理 |
+| `npm run deploy:win` | `deploy.ps1` 调 `setup.ps1` | `deploy.ps1` 调 `clean.ps1 -All` |
+
+清理只删除固定白名单（Windows 为 `scripts/clean.ps1`，macOS 为 `scripts/clean.sh`）：`dist`、`target/debug`、`target/release` 的 cargo 中间产物与 `seed` 副本，以及 `~/.cargo/registry/src` 解压出的源码和 npm 下载缓存；保留可执行文件、安装包 `target/release/bundle` 与 `src-tauri/bin`。代价是下次构建需完整编译（约 4–6 分钟）。手动清理：`npm run clean:post`；预览：`node scripts/lifecycle.mjs clean --dry-run`。直接在终端运行 `cargo …`、`npx tauri …` 不会触发这两步，请用上面的 npm 脚本。
 
 ### Windows 本机构建与部署
 
 ```bash
-# 加载 MSVC 环境 → 构建 → 按白名单清理构建产物（约 2 GB）→ 启动
+# 补齐依赖 → 加载 MSVC 环境 → 构建 → 按白名单清理构建产物（约 2 GB）→ 启动
 npm run deploy:win
 
-# 只清理，不构建；预览要删什么：在 scripts/deploy.ps1 后加 -DryRun
+# 只清理，不构建（同部署的清理，含安装包）；预览要删什么：在 scripts/clean.ps1 -All 后加 -DryRun
 npm run clean:win
 ```
 
-程序直接从 `src-tauri/target/release/collector.exe` 运行（不打安装包），由 `explorer.exe` 启动，确保数据写入真实的 `%APPDATA%\com.zhoumo.collector`（若从 Claude 桌面版等 MSIX 打包应用里直接启动，Windows 会把 AppData 写入重定向到该应用的沙盒目录）。清理只删除 `scripts/deploy.ps1` 中固定列出的路径（`dist`、cargo 中间产物、`target/release/seed` 副本等），保留 `collector.exe`、`ffmpeg.exe` 与 `src-tauri/bin`。代价是下次构建需完整编译（约 4–6 分钟）；传 `-KeepCache` 可保留 cargo 缓存。
+程序直接从 `src-tauri/target/release/collector.exe` 运行（不打安装包），由 `explorer.exe` 启动，确保数据写入真实的 `%APPDATA%\com.zhoumo.collector`（若从 Claude 桌面版等 MSIX 打包应用里直接启动，Windows 会把 AppData 写入重定向到该应用的沙盒目录）。部署的清理还会删除安装包 `target/release/bundle`；传 `-KeepCache` 可保留 cargo 缓存。
+
+Windows 上编译需要 MSVC 环境：`npm run tauri:build` / `tauri:dev` 与 `deploy.ps1` 会自动导入 `vcvars`（VS 的实例注册信息丢失、rustc 自己找不到 `link.exe` 时也能编译）。在终端直接运行 `cargo` 若报找不到 `link.exe`，请改用上面的 npm 脚本。
+
+## 代码结构
+
+```
+src/                      前端（TypeScript，无框架）
+  boot.ts / main.ts         启动画面 → 主界面
+  views/                    页面（PascalCase，每个文件一个 View）
+  components/               可复用组件（抽屉、对话框、目录树、字幕编辑器等）
+  lib/                      工具模块（camelCase）：ipc（全部后端调用）、format（转义/展示格式/排序）、
+                            validate（路径与字幕行校验）、tree（影视目录树）、normalizeStore（工具箱任务状态）等
+  styles/                   theme.css、animations.css
+src-tauri/src/            后端（Rust）
+  lib.rs                    模块声明、后台数据初始化、命令注册
+  db/  error.rs  util.rs    数据库连接与表结构、统一错误类型、通用工具
+  settings/                 settings 表读写、服务 Key；commands.rs 为设置相关命令
+  library/                  素材库：model / paths；commands.rs（条目增删改）、folders.rs（文件夹重命名/移动）
+  poster/                   封面：TMDB 搜索、图片处理；commands.rs（裁剪导入、删除、自动抓取）
+  player/                   视频播放：ffmpeg 转 HLS（transcode）、hls_protocol.rs（hls:// 协议）
+  comic/  launcher/         漫画阅读、游戏启动
+  normalize/                工具箱：subtitle/（字幕校准、质检、射手网下载）、comic_archive/（漫画自动归档）
+  data/                     应用数据：migrate（seed 与旧数据迁移）、maintenance（数据整理）、transfer（导入/导出）
+scripts/                  setup.{ps1,sh,cmd}（装依赖）、clean.{ps1,sh}（编译后清理）、deploy.ps1（Windows 部署）、
+                          lifecycle.mjs（按系统选脚本的统一入口）、claude-build-hook.mjs、fetch-ffmpeg.mjs、prepare-seed.sh
+```
+
+命名约定：Rust 模块与函数 snake_case，Tauri 命令名即函数名（前端在 `lib/ipc.ts` 里集中封装为 camelCase 方法）；可单测的核心逻辑与命令分开（`*_impl`、`run_*`）；脚本文件 kebab-case，成对的跨平台脚本同名不同扩展名。
 
 ## 素材根目录约定
 
@@ -196,6 +242,10 @@ npm run clean:win
 
 ### 未发布
 
+- **工程**
+  - **编译前后自动执行**：编译前自动补齐依赖（全新系统可用 `scripts/setup.cmd` / `setup.sh` 一键安装最小工具链），编译后自动清理缓存，Windows 与 macOS 通用，静默执行；`npm run tauri:build` / `tauri:dev` 自动导入 MSVC 环境。
+  - **修复**：Windows 上 npm 缓存一直没清掉（`npm.ps1` 的警告让清理脚本中途退出）。
+  - **代码结构整理**（不改功能）：`lib.rs` 拆到 `library/`、`poster/`、`settings/`、`player/hls_protocol.rs`；字幕相关模块归入 `normalize/subtitle/`，漫画归档归入 `normalize/comic_archive/`，数据管理归入 `data/`；前端小工具合并为 `lib/format`、`lib/validate`、`lib/tree`；清理脚本独立为 `scripts/clean.ps1`，与 `clean.sh` 成对；漫画归档命令改名为 `archive_comics`；消除全部 clippy 警告。
 - **Windows 运行库**：静态链接 C/C++ 运行库，修复没装 VC++ 运行库的电脑上「找不到 MSVCP140.dll」。
 - **字幕批量校准**
   - **纯数字英文段**：同一行里「中文`\N`纯数字」（如 `2003年\N2003.`）也拆成中英两段，不再误报「疑似漏译」。

@@ -1,6 +1,6 @@
 import { api } from "../lib/ipc";
 import type { MediaItem } from "../lib/ipc";
-import { buildVideoTree, buildMergedVideoTree } from "../lib/videoTree";
+import { buildVideoTree, buildMergedVideoTree } from "../lib/tree";
 import { FolderView } from "../components/FolderView";
 import { TreeView } from "../components/TreeView";
 import { showContextMenu } from "../components/ContextMenu";

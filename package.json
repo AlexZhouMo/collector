@@ -4,16 +4,18 @@
   "version": "0.2.0",
   "type": "module",
   "scripts": {
+    "setup": "node scripts/lifecycle.mjs setup",
     "dev": "vite",
+    "prebuild": "node scripts/lifecycle.mjs setup",
     "build": "tsc && vite build",
+    "postbuild": "node scripts/lifecycle.mjs clean",
     "preview": "vite preview",
     "tauri": "tauri",
-    "tauri:dev": "tauri dev",
-    "tauri:build": "npm run fetch:ffmpeg && tauri build",
-    "posttauri:build": "npm run clean:post",
+    "tauri:dev": "node scripts/lifecycle.mjs wrap dev",
+    "tauri:build": "node scripts/lifecycle.mjs wrap build",
     "deploy:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy.ps1",
-    "clean:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy.ps1 -CleanOnly",
-    "clean:post": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy.ps1 -PostBuild",
+    "clean:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean.ps1 -All",
+    "clean:post": "node scripts/lifecycle.mjs clean",
     "fetch:ffmpeg": "node scripts/fetch-ffmpeg.mjs"
   },
   "dependencies": {

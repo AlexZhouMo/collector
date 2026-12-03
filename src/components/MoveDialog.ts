@@ -1,11 +1,8 @@
 import type { MediaItem } from "../lib/ipc";
 import { api } from "../lib/ipc";
-import type { TreeNode } from "../lib/videoTree";
-import { findNode, splitCategoryPath } from "../lib/videoTree";
-import { matchTree } from "../lib/moveTreeFilter";
+import { findNode, splitCategoryPath, matchTree, type TreeNode } from "../lib/tree";
 import { showToast } from "./Toast";
-import { esc } from "../lib/escape";
-import { displayTitle } from "../lib/displayTitle";
+import { esc, displayTitle } from "../lib/format";
 import { icon } from "../lib/icons";
 
 interface TreeMoveOpts {

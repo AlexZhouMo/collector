@@ -1,14 +1,6 @@
-pub mod subtitle;
-pub mod encoding;
-pub mod subtitle_check;
-pub mod comic_pack;
+//! 工具箱：字幕校准、字幕下载（射手网）、漫画自动归档。
 pub mod comic_archive;
-pub mod special_chars;
-pub mod punct;
-pub mod dialogue;
-pub mod classify;
-pub mod tags;
-pub mod subfill;
+pub mod subtitle;
 
 use crate::error::AppResult;
 use serde::Serialize;
@@ -19,7 +11,7 @@ use crate::util::junk;
 #[derive(Debug, Serialize)]
 pub struct SubtitleReport {
     pub file: String,
-    pub issues: Vec<subtitle_check::Issue>,
+    pub issues: Vec<subtitle::check::Issue>,
 }
 
 #[derive(Debug, Serialize)]
@@ -212,13 +204,13 @@ pub fn run_subtitle_normalize(
     for (i, p) in files.iter().enumerate() {
         let p = p.as_path();
         let rel = p.strip_prefix(in_dir).unwrap_or(p);
-        let raw = match encoding::read_subtitle(p) {
+        let raw = match subtitle::encoding::read_subtitle(p) {
             Some(r) => r,
             None => {
                 // 读取/解码失败：记一条 Issue，跳过该文件，不中断整批
                 reports.push(SubtitleReport {
                     file: rel.to_string_lossy().into_owned(),
-                    issues: vec![subtitle_check::Issue {
+                    issues: vec![subtitle::check::Issue {
                         line: 0,
                         kind: "读取失败(编码无法识别)".into(),
                         text: String::new(),
@@ -275,24 +267,24 @@ pub async fn fill_subtitles(
     app: tauri::AppHandle,
     db: tauri::State<'_, crate::db::Db>,
     in_dir: String,
-) -> AppResult<subfill::FillReport> {
+) -> AppResult<subtitle::fill::FillReport> {
     use tauri::Emitter;
-    let token = crate::settings::get(&db, crate::Service::Assrt.setting_key())?.unwrap_or_default();
-    let rows: Vec<subfill::MediaRow> = {
+    let token = crate::settings::get(&db, crate::settings::Service::Assrt.setting_key())?.unwrap_or_default();
+    let rows: Vec<subtitle::fill::MediaRow> = {
         let conn = db.0.lock().unwrap();
         let mut stmt = conn
             .prepare("SELECT category, category_path, title FROM media ORDER BY category, category_path, title")
             .map_err(|e| crate::error::AppError::Db(e.to_string()))?;
         let it = stmt
             .query_map([], |r| {
-                Ok(subfill::MediaRow { category: r.get(0)?, category_path: r.get(1)?, title: r.get(2)? })
+                Ok(subtitle::fill::MediaRow { category: r.get(0)?, category_path: r.get(1)?, title: r.get(2)? })
             })
             .map_err(|e| crate::error::AppError::Db(e.to_string()))?;
         it.collect::<Result<_, _>>().map_err(|e| crate::error::AppError::Db(e.to_string()))?
     };
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        subfill::run_fill(Path::new(&in_dir), &rows, &token, move |done, total, current| {
+        subtitle::fill::run_fill(Path::new(&in_dir), &rows, &token, move |done, total, current| {
             let _ = app2.emit(
                 "subtitle-fill-progress",
                 serde_json::json!({ "done": done, "total": total, "current": current }),
@@ -346,7 +338,7 @@ pub fn read_subtitle_context(
     radius: usize,
 ) -> AppResult<Vec<ContextLine>> {
     let path = Path::new(&in_dir).join(&file);
-    let raw = encoding::read_subtitle(&path)
+    let raw = subtitle::encoding::read_subtitle(&path)
         .ok_or_else(|| crate::error::AppError::Other("原文无法读取或解码".into()))?;
     let lines = collect_context(&raw, &center_lines, radius);
     if lines.is_empty() {
@@ -361,9 +353,9 @@ pub fn save_subtitle_edits(
     in_dir: String,
     file: String,
     edits: Vec<LineEdit>,
-) -> AppResult<Vec<subtitle_check::Issue>> {
+) -> AppResult<Vec<subtitle::check::Issue>> {
     let path = Path::new(&in_dir).join(&file);
-    let raw = encoding::read_subtitle(&path)
+    let raw = subtitle::encoding::read_subtitle(&path)
         .ok_or_else(|| crate::error::AppError::Other("原文无法读取或解码".into()))?;
     let edited = apply_edits(&raw, &edits);
     std::fs::write(&path, edited.as_bytes())?;
@@ -379,9 +371,9 @@ pub fn tag_subtitle_foreign(
     in_dir: String,
     file: String,
     src_lines: Vec<usize>,
-) -> AppResult<Vec<subtitle_check::Issue>> {
+) -> AppResult<Vec<subtitle::check::Issue>> {
     let path = Path::new(&in_dir).join(&file);
-    let raw = encoding::read_subtitle(&path)
+    let raw = subtitle::encoding::read_subtitle(&path)
         .ok_or_else(|| crate::error::AppError::Other("原文无法读取或解码".into()))?;
     let edited = tag_foreign(&raw, &src_lines)
         .ok_or_else(|| crate::error::AppError::Other("原文已变化，请重新校准".into()))?;
@@ -451,7 +443,7 @@ mod tests {
             vec![LineEdit { line_no: 2, start: "0:00:01.00".into(), end: "0:00:02.00".into(), text: "♪ 改过 ♪".into(), deleted: false }],
         ).unwrap();
         assert!(!issues.iter().any(|i| i.kind == "非标准音乐符"), "{issues:?}");
-        let saved = encoding::read_subtitle(&indir.join("utf16le.ass")).unwrap();
+        let saved = subtitle::encoding::read_subtitle(&indir.join("utf16le.ass")).unwrap();
         assert!(saved.contains(",,♪ 改过 ♪\n"), "{saved}");
     }
 

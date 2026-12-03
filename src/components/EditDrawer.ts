@@ -3,10 +3,9 @@ import type { MediaItem } from "../lib/ipc";
 import { open } from "@tauri-apps/plugin-dialog";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openCoverCropper } from "./CoverCropper";
-import { esc } from "../lib/escape";
+import { esc, displayPath, joinPath } from "../lib/format";
 import { icon } from "../lib/icons";
-import { isValidCategoryPath } from "../lib/pathValidate";
-import { displayPath, joinPath } from "../lib/displayPath";
+import { isValidCategoryPath } from "../lib/validate";
 import { showToast } from "./Toast";
 
 /// 无封面时的占位图：2:3 内联 SVG（不依赖外部文件），半透明灰在深浅主题下都可见，

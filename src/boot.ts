@@ -1,7 +1,7 @@
 // 启动入口：等后端后台初始化（首启释放 seed、打开数据库）完成后，再加载主界面模块，
 // 期间显示 index.html 里的启动画面；就绪后淡出移除。初始化失败则在启动画面上显示原因。
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { api } from "./lib/ipc";
 
 /** 等待后端就绪：监听 app-init 事件，并定时轮询兜底（防止事件在监听前已发出）。 */
 function waitReady(): Promise<void> {
@@ -16,7 +16,7 @@ function waitReady(): Promise<void> {
       if (err === undefined) resolve(); else reject(err);
     };
     const check = () => {
-      invoke<boolean>("app_ready").then((ok) => { if (ok) finish(); }, (e) => finish(e ?? "初始化失败"));
+      api.appReady().then((ok) => { if (ok) finish(); }, (e) => finish(e ?? "初始化失败"));
     };
     const timer = window.setInterval(check, 300);
     listen("app-init", check).then((u) => { if (done) u(); else unlisten = u; });

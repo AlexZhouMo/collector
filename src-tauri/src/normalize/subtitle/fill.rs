@@ -897,7 +897,7 @@ Title: x"));
         eprintln!("{r:#?}");
         assert!(r.aborted.is_none());
         for f in &r.downloaded {
-            let text = crate::normalize::encoding::read_subtitle(&out.join(f)).expect("decode");
+            let text = crate::normalize::subtitle::encoding::read_subtitle(&out.join(f)).expect("decode");
             assert!(text.contains("[Script Info]"), "{f}");
         }
     }
