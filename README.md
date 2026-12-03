@@ -244,7 +244,7 @@ scripts/                  setup.{ps1,sh,cmd}（装依赖）、clean.{ps1,sh}（�
 
 - **工程**
   - **编译前后自动执行**：编译前自动补齐依赖（全新系统可用 `scripts/setup.cmd` / `setup.sh` 一键安装最小工具链），编译后自动清理缓存，Windows 与 macOS 通用，静默执行；`npm run tauri:build` / `tauri:dev` 自动导入 MSVC 环境。
-  - **修复**：Windows 上 npm 缓存一直没清掉（`npm.ps1` 的警告让清理脚本中途退出）。
+  - **修复**：Windows 上 npm 缓存一直没清掉（`npm.ps1` 的警告让清理脚本中途退出）；VS 的实例注册信息丢失时 rustc 找不到 MSVC 链接器，现在编译前自动导入 `vcvars` 环境；全新 Windows 没有 `unzip`，下载 ffmpeg 改用系统自带的 `tar`。
   - **代码结构整理**（不改功能）：`lib.rs` 拆到 `library/`、`poster/`、`settings/`、`player/hls_protocol.rs`；字幕相关模块归入 `normalize/subtitle/`，漫画归档归入 `normalize/comic_archive/`，数据管理归入 `data/`；前端小工具合并为 `lib/format`、`lib/validate`、`lib/tree`；清理脚本独立为 `scripts/clean.ps1`，与 `clean.sh` 成对；漫画归档命令改名为 `archive_comics`；消除全部 clippy 警告。
 - **Windows 运行库**：静态链接 C/C++ 运行库，修复没装 VC++ 运行库的电脑上「找不到 MSVCP140.dll」。
 - **字幕批量校准**
@@ -260,6 +260,7 @@ scripts/                  setup.{ps1,sh,cmd}（装依赖）、clean.{ps1,sh}（�
   - **疑似漏译**：按上下文补标注 912 条——外语对白加 `[外语]`，画面文字包成 `(…)`，片头片尾字卡包成 `[…]`，片名用 `《…》`，《邪恶力量》的拉丁语咒语统一为 `[咒语]`；歌词、译注、字幕组署名和拿不准的保留原样。
   - **时间轴交叉**：按「台词优先」调整 142 条字幕的开始或结束时间（`(XXXX)` 等画面文字让开台词，结束时间改到下一行开始）；改后不足 1 秒的不动，交叉从 566 对降到 394 对。
   - 其余为手工校对：补 `[外语]` 标签、修正中英合并与画面文字等。
+  - **再校对 10 个文件**：去掉外语台词里残留的原文与样式标签（如《星球大战前传：幽灵的威胁》的 `[外星语]`、`[胡图族语]` 行），撤掉画面文字上误加的 `[外语]`，并调整《哈利波特与消失的密室》《地狱男爵：血皇后崛起》《非常小特务》《飓风营救》等的双语行。
 
 ### v0.2.0
 
