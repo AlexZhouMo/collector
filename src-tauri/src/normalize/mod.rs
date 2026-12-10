@@ -191,51 +191,58 @@ pub fn run_subtitle_normalize(
     mut progress: impl FnMut(usize, usize),
 ) -> AppResult<Vec<SubtitleReport>> {
     // 先收集所有 .ass 路径，得到总数
-    let files: Vec<_> = WalkDir::new(in_dir)
+    let files = list_ass_files(in_dir);
+    let total = files.len();
+    progress(0, total); // 扫描完成即刻上报总数，让前端进度条立即显示 0/total
+    let mut reports = Vec::new();
+    for (i, p) in files.iter().enumerate() {
+        reports.push(normalize_one(in_dir, out_dir, p, char_map)?);
+        progress(i + 1, total);
+    }
+    Ok(reports)
+}
+
+/// in_dir 下（递归）所有 .ass，跳过系统垃圾文件。
+pub(crate) fn list_ass_files(in_dir: &Path) -> Vec<std::path::PathBuf> {
+    WalkDir::new(in_dir)
         .into_iter()
         .filter_map(|e| e.ok())
         .filter(|e| !junk::is_system_junk_path(e.path()))
         .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("ass"))
         .map(|e| e.path().to_path_buf())
-        .collect();
-    let total = files.len();
-    progress(0, total); // 扫描完成即刻上报总数，让前端进度条立即显示 0/total
-    let mut reports = Vec::new();
-    for (i, p) in files.iter().enumerate() {
-        let p = p.as_path();
-        let rel = p.strip_prefix(in_dir).unwrap_or(p);
-        let raw = match subtitle::encoding::read_subtitle(p) {
-            Some(r) => r,
-            None => {
-                // 读取/解码失败：记一条 Issue，跳过该文件，不中断整批
-                reports.push(SubtitleReport {
-                    file: rel.to_string_lossy().into_owned(),
-                    issues: vec![subtitle::check::Issue {
-                        line: 0,
-                        kind: "读取失败(编码无法识别)".into(),
-                        text: String::new(),
-                        start: String::new(),
-                        end: String::new(),
-                        src_lines: Vec::new(),
-                    }],
-                });
-                progress(i + 1, total);
-                continue;
-            }
-        };
-        let (formatted, issues) = subtitle::format_ass(&raw, char_map);
-        let dest = out_dir.join(rel);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&dest, &formatted)?;
-        reports.push(SubtitleReport {
-            file: rel.to_string_lossy().into_owned(),
-            issues,
+        .collect()
+}
+
+/// 校准 in_dir 下的一个字幕，写到 out_dir 的同一相对路径，返回它的质检报告。
+/// 读取/解码失败不算错误：报告里记一条 Issue，不写文件，不中断整批。
+pub(crate) fn normalize_one(
+    in_dir: &Path,
+    out_dir: &Path,
+    p: &Path,
+    char_map: &[(String, String)],
+) -> AppResult<SubtitleReport> {
+    let rel = p.strip_prefix(in_dir).unwrap_or(p);
+    let file = rel.to_string_lossy().into_owned();
+    let Some(raw) = subtitle::encoding::read_subtitle(p) else {
+        return Ok(SubtitleReport {
+            file,
+            issues: vec![subtitle::check::Issue {
+                line: 0,
+                kind: "读取失败(编码无法识别)".into(),
+                text: String::new(),
+                start: String::new(),
+                end: String::new(),
+                src_lines: Vec::new(),
+            }],
         });
-        progress(i + 1, total);
+    };
+    let (formatted, issues) = subtitle::format_ass(&raw, char_map);
+    let dest = out_dir.join(rel);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
     }
-    Ok(reports)
+    std::fs::write(&dest, &formatted)?;
+    Ok(SubtitleReport { file, issues })
 }
 
 #[tauri::command(rename_all = "camelCase")]

@@ -100,7 +100,7 @@ src-tauri/src/            后端（Rust）
   player/                   视频播放：ffmpeg 转 HLS（transcode）、hls_protocol.rs（hls:// 协议）
   comic/  launcher/         漫画阅读、游戏启动
   normalize/                工具箱：subtitle/（字幕校准、质检、射手网下载）、comic_archive/（漫画自动归档）
-  data/                     应用数据：migrate（seed 与旧数据迁移）、maintenance（数据整理）、transfer（导入/导出）
+  data/                     应用数据：migrate（seed、随包字幕释放与旧数据迁移）、maintenance（数据整理）、transfer（导入/导出）
 scripts/                  setup.{ps1,sh,cmd}（装依赖）、clean.{ps1,sh}（编译后清理）、deploy.ps1（Windows 部署）、
                           lifecycle.mjs（按系统选脚本的统一入口）、claude-build-hook.mjs、fetch-ffmpeg.mjs、prepare-seed.sh
 ```
@@ -160,6 +160,10 @@ scripts/                  setup.{ps1,sh,cmd}（装依赖）、clean.{ps1,sh}（�
 ### 字幕批量校准
 
 选择输入目录（可配置、自动记住；默认 `docs/subtitles`），递归校准目录下所有 `.ass` 字幕，**输出固定写入应用字幕库**（`<应用数据目录>/subtitles/<分类>/<相对目录>/<标题>.ass`，与播放器所用字幕同一份文件），处理完附质检报告。输出目录不存在时自动创建，旁边的「打开」按钮在资源管理器 / Finder 中直接打开（Windows 为 `%APPDATA%\com.zhoumo.collector\subtitles`，macOS 为 `~/Library/Application Support/com.zhoumo.collector/subtitles`）。
+
+#### 随安装包自带的字幕
+
+安装包打包时直接带上仓库里的 `docs/subtitles`（手工校对的原稿，`tauri.conf.json` 的 `bundle.resources`），不再另存一份校准结果，所以校对完字幕后重新打包就是最新的。应用启动时把这批字幕按同一套校准规则写入字幕库（同名文件覆盖，字幕库里其它文件不动）：全新安装的首次启动做一次；以后装上带了新字幕或新校准规则的版本，第一次启动再做一次（编译时给原稿和校准代码算指纹，记在字幕库的 `.seed-stamp` 里，指纹没变就跳过）。
 
 #### 下载字幕
 

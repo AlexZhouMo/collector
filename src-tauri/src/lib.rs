@@ -16,11 +16,17 @@ use tauri::{Emitter, Manager};
 /// 后台数据初始化结果：未设置 = 进行中；Ok = 就绪；Err = 失败原因。
 static INIT_STATE: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
 
-/// 首启释放 seed、打开数据库并迁移，最后把 Db 注册为托管状态。
+/// 首启释放 seed、随包字幕有更新时释放进字幕库、打开数据库并迁移，最后把 Db 注册为托管状态。
 fn init_data(app: &tauri::AppHandle, dir: &std::path::Path, seed: Option<&std::path::Path>) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
     if let Some(seed) = seed {
         data::migrate::release_seed_if_empty(seed, dir);
+        // 指纹由 build.rs 在编译时算出（docs/subtitles 的内容 + 校准代码）。
+        data::migrate::release_seed_subtitles(
+            &seed.join(data::migrate::SEED_SUBTITLES_DIR),
+            dir,
+            env!("COLLECTOR_SUBTITLE_STAMP"),
+        );
     }
     std::fs::create_dir_all(dir.join("covers")).ok();
     std::fs::create_dir_all(dir.join("subtitles")).ok();
@@ -52,7 +58,7 @@ pub fn run() {
         .setup(|app| {
             player::ffmpeg_paths::init();
             app.manage(player::PlayerState::default());
-            // 数据初始化（首启释放 ~240MB seed、打开数据库、迁移）放后台线程：
+            // 数据初始化（首启释放 seed、校准随包字幕、打开数据库、迁移）放后台线程：
             // setup 在主线程上跑，同步做会卡住事件循环，窗口白屏数秒。
             // 前端先显示启动动画，轮询 app_ready / 监听 app-init 事件，就绪后再进入界面。
             let dir = app.path().app_data_dir().expect("app data dir");

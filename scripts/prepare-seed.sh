@@ -3,7 +3,9 @@
 #   1) 打包 Windows/macOS 安装包时随包分发（Tauri bundle.resources），首启释放到用户 app_data
 #   2) 其他机器 clone 源码跑 dev 时，首启同样自动释放，得到一致的初始数据
 # 数据源：本机 macOS 的 ~/Library/Application Support/com.zhoumo.collector/
-# 产物：src-tauri/resources/seed/（含 collector.sqlite + covers/ + subtitles/），入库
+# 产物：src-tauri/resources/seed/（含 collector.sqlite + covers/），入库
+# 字幕不在这里：安装包直接带 docs/subtitles（tauri.conf.json 的 bundle.resources），应用启动时
+# 校准进字幕库（data::migrate::release_seed_subtitles），所以校对完字幕不用再同步 seed。
 #
 # 安全措施：
 #   - 检测应用是否在跑，是则拒绝执行（避免 DB 锁定与写入不完整）
@@ -41,7 +43,6 @@ fi
 NOCONFIRM=false
 [[ "${1:-}" == "-y" ]] && NOCONFIRM=true
 
-SRC_SIZE=$(du -sh "$SRC/collector.sqlite" "$SRC/covers" "$SRC/subtitles" 2>/dev/null | tail -1 | awk '{print $1}' || echo "?")
 SRC_MEDIA=$(sqlite3 "$SRC/collector.sqlite" "SELECT count(*) FROM media" 2>/dev/null || echo "?")
 SRC_COMIC=$(sqlite3 "$SRC/collector.sqlite" "SELECT count(*) FROM comic" 2>/dev/null || echo "?")
 SRC_GAME=$(sqlite3 "$SRC/collector.sqlite" "SELECT count(*) FROM game" 2>/dev/null || echo "?")
@@ -63,16 +64,13 @@ fi
 mkdir -p "$DST"
 
 echo ""
-echo "[1/4] 覆盖 DB..."
+echo "[1/3] 覆盖 DB..."
 cp "$SRC/collector.sqlite" "$DST/collector.sqlite"
 
-echo "[2/4] 同步 covers (rsync --delete)..."
+echo "[2/3] 同步 covers (rsync --delete)..."
 rsync -a --delete "$SRC/covers/" "$DST/covers/"
 
-echo "[3/4] 同步 subtitles (rsync --delete)..."
-rsync -a --delete "$SRC/subtitles/" "$DST/subtitles/"
-
-echo "[4/4] 清空 seed DB 的 settings 表（防绝对路径与 TMDB API key 入库）..."
+echo "[3/3] 清空 seed DB 的 settings 表（防绝对路径与 TMDB API key 入库）..."
 sqlite3 "$DST/collector.sqlite" "DELETE FROM settings; VACUUM;"
 
 # --- 结果报告 ---

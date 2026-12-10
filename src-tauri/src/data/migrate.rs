@@ -71,27 +71,33 @@ pub(crate) fn migrate_covers_to_subdirs(app_data: &Path, db: &Db) {
     }
 }
 
-/// 首启释放：若用户数据目录无 collector.sqlite，则把 bundled seed（数据库+covers+subtitles）
+/// seed 里随包字幕（docs/subtitles 的原样拷贝）所在的子目录，由 `release_seed_subtitles` 校准后
+/// 写入字幕库，不随 `release_seed_if_empty` 原样复制。
+pub(crate) const SEED_SUBTITLES_DIR: &str = "subtitles-src";
+/// 字幕库里记录「上次释放的随包字幕指纹」的文件。
+const SEED_SUBTITLES_STAMP: &str = ".seed-stamp";
+
+/// 首启释放：若用户数据目录无 collector.sqlite，则把 bundled seed（数据库+covers）
 /// 递归复制到 app_data。已存在则跳过（不覆盖用户数据）。seed 缺失（如无 bundle）静默跳过。
 /// 顶层 collector.sqlite 放到最后、先写 .tmp 再改名：复制中途退出时不会留下「库已存在但
-/// 封面/字幕不全」的半成品，下次启动会重新释放。
+/// 封面不全」的半成品，下次启动会重新释放。字幕不在这里处理，见 `release_seed_subtitles`。
 pub(crate) fn release_seed_if_empty(seed: &Path, app_data: &Path) {
     const DB_NAME: &str = "collector.sqlite";
     if app_data.join(DB_NAME).exists() {
         return; // 已有数据，不覆盖
     }
     if !seed.exists() { return; }
-    fn copy_dir(src: &Path, dst: &Path, skip: Option<&str>) -> std::io::Result<()> {
+    fn copy_dir(src: &Path, dst: &Path, skip: &[&str]) -> std::io::Result<()> {
         std::fs::create_dir_all(dst)?;
         for e in std::fs::read_dir(src)? {
             let e = e?;
-            if skip.is_some_and(|s| e.file_name() == s) { continue; }
+            if skip.iter().any(|s| e.file_name() == *s) { continue; }
             let p = e.path(); let d = dst.join(e.file_name());
-            if p.is_dir() { copy_dir(&p, &d, None)?; } else { std::fs::copy(&p, &d)?; }
+            if p.is_dir() { copy_dir(&p, &d, &[])?; } else { std::fs::copy(&p, &d)?; }
         }
         Ok(())
     }
-    let res = copy_dir(seed, app_data, Some(DB_NAME)).and_then(|_| {
+    let res = copy_dir(seed, app_data, &[DB_NAME, SEED_SUBTITLES_DIR]).and_then(|_| {
         let src = seed.join(DB_NAME);
         if !src.exists() { return Ok(()); }
         let tmp = app_data.join(format!("{DB_NAME}.tmp"));
@@ -103,9 +109,41 @@ pub(crate) fn release_seed_if_empty(seed: &Path, app_data: &Path) {
     }
 }
 
+/// 把随包字幕（打包时的 docs/subtitles，手工校对的原稿）校准后写入字幕库 app_data/subtitles，
+/// 与工具箱「开始校准」同一套逻辑、同样的相对路径，同名文件覆盖。
+/// `stamp` 是编译时算出的指纹（原稿内容 + 校准代码，见 build.rs），释放成功后记在字幕库的
+/// `.seed-stamp` 里：指纹没变就什么都不做，所以全新安装的首次启动、以及装上带了新字幕（或新
+/// 校准规则）的版本后的第一次启动各释放一次。中途退出或写入失败不记指纹，下次启动重来。
+/// `src` 不存在（如开发机上已清理掉 target 里的 seed 副本）时跳过。
+pub(crate) fn release_seed_subtitles(src: &Path, app_data: &Path, stamp: &str) {
+    if !src.is_dir() { return; }
+    let out = app_data.join("subtitles");
+    let stamp_file = out.join(SEED_SUBTITLES_STAMP);
+    if std::fs::read_to_string(&stamp_file).is_ok_and(|s| s.trim() == stamp) {
+        return;
+    }
+    // 各文件互不相干，按 CPU 核数并行：1328 个字幕在 4 核机器上约 8 秒（优化编译实测）。
+    use rayon::prelude::*;
+    let files = crate::normalize::list_ass_files(src);
+    let res = files
+        .par_iter()
+        .try_for_each(|p| {
+            crate::normalize::normalize_one(src, &out, p, &[]).map(|_| ()).map_err(|e| e.to_string())
+        })
+        .and_then(|_| {
+            std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            std::fs::write(&stamp_file, stamp).map_err(|e| e.to_string())?;
+            Ok(files.len())
+        });
+    match res {
+        Ok(n) => eprintln!("[seed] 已释放随包字幕 {n} 个"),
+        Err(e) => eprintln!("[seed] 释放随包字幕失败: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{migrate_covers_to_subdirs, migrate_subtitles_to_plain, release_seed_if_empty};
+    use super::{migrate_covers_to_subdirs, migrate_subtitles_to_plain, release_seed_if_empty, release_seed_subtitles};
     use crate::db::Db;
 
     #[test]
@@ -179,5 +217,60 @@ mod tests {
         fs::write(app.join("collector.sqlite"), "user").unwrap();
         release_seed_if_empty(&seed, &app);
         assert_eq!(fs::read_to_string(app.join("collector.sqlite")).unwrap(), "user");
+    }
+
+    #[test]
+    fn release_seed_does_not_copy_subtitle_sources() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let seed = tmp.path().join("seed");
+        let app = tmp.path().join("app");
+        fs::create_dir_all(seed.join("subtitles-src/电影")).unwrap();
+        fs::write(seed.join("subtitles-src/电影/a.ass"), "raw").unwrap();
+        fs::write(seed.join("collector.sqlite"), "db").unwrap();
+        release_seed_if_empty(&seed, &app);
+        assert!(app.join("collector.sqlite").is_file());
+        assert!(!app.join("subtitles-src").exists());
+        assert!(!app.join("subtitles").exists());
+    }
+
+    const RAW_ASS: &str = "[Script Info]\nTitle: t\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,你好\n";
+
+    #[test]
+    fn release_seed_subtitles_normalizes_into_library_once_per_stamp() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("seed/subtitles-src");
+        let app = tmp.path().join("app");
+        fs::create_dir_all(src.join("电影/科幻")).unwrap();
+        fs::write(src.join("电影/科幻/星战.ass"), RAW_ASS).unwrap();
+        let out = app.join("subtitles/电影/科幻/星战.ass");
+        let expected = crate::normalize::subtitle::format_ass(RAW_ASS, &[]).0;
+
+        // 首次：校准后写入字幕库（不是原样复制），并记下指纹
+        release_seed_subtitles(&src, &app, "v1");
+        assert_eq!(fs::read_to_string(&out).unwrap(), expected);
+        assert_ne!(expected, RAW_ASS);
+        assert_eq!(fs::read_to_string(app.join("subtitles/.seed-stamp")).unwrap(), "v1");
+
+        // 指纹没变：不再动字幕库（本机重新校准过的文件不被覆盖）
+        fs::write(&out, "local").unwrap();
+        release_seed_subtitles(&src, &app, "v1");
+        assert_eq!(fs::read_to_string(&out).unwrap(), "local");
+
+        // 新版本带了新字幕（指纹变了）：重新释放，同名覆盖，字幕库里别的文件不动
+        fs::write(app.join("subtitles/电影/自己的.ass"), "mine").unwrap();
+        release_seed_subtitles(&src, &app, "v2");
+        assert_eq!(fs::read_to_string(&out).unwrap(), expected);
+        assert_eq!(fs::read_to_string(app.join("subtitles/电影/自己的.ass")).unwrap(), "mine");
+        assert_eq!(fs::read_to_string(app.join("subtitles/.seed-stamp")).unwrap(), "v2");
+    }
+
+    #[test]
+    fn release_seed_subtitles_skips_when_bundle_has_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        release_seed_subtitles(&tmp.path().join("seed/subtitles-src"), &app, "v1");
+        assert!(!app.join("subtitles").exists());
     }
 }
