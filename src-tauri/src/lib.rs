@@ -115,6 +115,8 @@ pub fn run() {
             normalize::read_subtitle_context,
             normalize::save_subtitle_edits,
             normalize::tag_subtitle_foreign,
+            normalize::read_subtitle_dialogues,
+            normalize::shift_subtitle_timeline,
             app_ready
         ])
         .run(tauri::generate_context!())

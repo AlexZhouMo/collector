@@ -6,7 +6,7 @@ type IconName =
   | "refresh" | "arrowLeft" | "trash" | "captions" | "archive"
   | "home" | "film" | "toolbox" | "brand"
   | "database" | "imageClean" | "upload" | "download"
-  | "langTag" | "songMark" | "mergeLines" | "audioTrack";
+  | "langTag" | "songMark" | "mergeLines" | "audioTrack" | "timeShift";
 
 const PATHS: Record<IconName, string> = {
   book: `<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>`,
@@ -40,6 +40,8 @@ const PATHS: Record<IconName, string> = {
   songMark: `<ellipse cx="8.5" cy="18" rx="3.5" ry="2.8"/><path d="M12 18V3.5"/><path d="M12 3.5c1 3 5 3.5 5 8"/>`,
   // 音轨：一排高低不等的声波竖线
   audioTrack: `<path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4"/>`,
+  // 调整时间轴：「轴」字下方一条双向箭头（整体提前/延后）
+  timeShift: `<text x="12" y="13.5" text-anchor="middle" font-size="13" font-weight="500" fill="currentColor" stroke="none">轴</text><path d="M4 19.5h16"/><polyline points="7 17 4 19.5 7 22"/><polyline points="17 17 20 19.5 17 22"/>`,
   // 中英合并：上下两行汇入一行
   mergeLines: `<path d="M3 6h5c2 0 3 1 4 3l1 2"/><path d="M3 18h5c2 0 3-1 4-3l1-2"/><path d="M13 12h8"/><polyline points="18 9 21 12 18 15"/>`,
 };

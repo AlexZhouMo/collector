@@ -1,12 +1,13 @@
 //! 字幕校准：解析 ASS、按样式规整文字、统一画布与字号，输出质检问题。
 //! 子模块：check（质检）、classify（样式分类）、dialogue / punct / special_chars / tags（文字规整）、
-//! encoding（读取并识别编码）、fill（射手网批量下载）。
+//! encoding（读取并识别编码）、fill（射手网批量下载）、shift（调整时间轴）。
 pub mod check;
 pub mod classify;
 pub mod dialogue;
 pub mod encoding;
 pub mod fill;
 pub mod punct;
+pub mod shift;
 pub mod special_chars;
 pub mod tags;
 

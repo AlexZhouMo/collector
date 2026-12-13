@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/ipc";
 import { icon } from "../lib/icons";
 import { openSubtitleEditor } from "../components/SubtitleEditor";
+import { openTimelineShifter } from "../components/TimelineShifter";
 import { showToast } from "../components/Toast";
 import { progressBar } from "../components/ProgressBar";
 import {
@@ -227,13 +228,21 @@ export function NormalizeView(): HTMLElement {
   });
 
   let tagBusy = false;
-  // 行尾按钮：
+  // 行尾按钮（及文件分组标题栏的「调整时间轴」）：
+  // - 「调整时间轴」：打开平移弹窗，写回后只重绘这个文件的提示；
   // - 「疑似漏译」：直接在原文该行行首插入「[外语] 」，写回后只重绘这个文件的提示；
   // - 其余：把对应的标记字符串复制到剪贴板（不改原文，供人工修改）
   $("#sub-report").addEventListener("click", async (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".sub-copy-btn");
     if (!btn) return;
     e.stopPropagation();
+    if (btn.dataset.action === "shift-timeline") {
+      e.preventDefault(); // 按钮在 <summary> 里：不触发分组展开/折叠
+      if (getState("subtitle").status === "running") { showToast("请等待校准完成"); return; }
+      const file = btn.closest<HTMLElement>("details.sub-file")?.dataset.file ?? "";
+      void openTimelineShifter({ inDir: subIn || "docs/subtitles", file, onSaved: patchFileIssues });
+      return;
+    }
     if (btn.dataset.action === "tag-foreign") {
       const row = btn.closest<HTMLElement>(".sub-issue");
       if (!row) return;

@@ -607,3 +607,31 @@ button:focus-visible{outline:none;border-color:var(--accent);box-shadow:var(--ri
 .sub-copy-btn:hover { color: var(--text); background: var(--glass); border-color: rgba(255,255,255,.12); }
 .sub-copy-btn:disabled { opacity: .4; cursor: default; }
 .sub-copy-btn .icon { display: block; }
+
+/* 调整时间轴弹窗（沿用 .sub-editor / .se-* 外观） */
+.sub-shift-btn { margin-left: 0; }
+.ts-title { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; color: #eef3ff; letter-spacing: .5px; flex-shrink: 0; }
+.ts-title .icon { color: var(--accent); }
+.ts-bar { display: flex; align-items: center; gap: 10px; }
+.ts-bar .tabs { margin-bottom: 0; }
+.ts-bar .tab { user-select: none; }
+.ts-amount { width: 120px; padding: 6px 10px; text-align: right; font-variant-numeric: tabular-nums; }
+.ts-amount.bad { border-color: #ff6b6b; background: rgba(255,80,80,.1); }
+.ts-unit { font-size: 13px; color: var(--text-dim); }
+.ts-status { margin-left: auto; font-size: 12px; color: var(--text-dim); }
+.ts-status.on { color: #9db8ff; }
+.ts-table col.ts-c-time { width: 214px; }
+.ts-table tbody tr { cursor: pointer; }
+.ts-table tbody tr:hover { background: var(--glass); }
+.ts-table td { padding: 6px 10px; }
+.ts-time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text); }
+.ts-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.ts-table tr.ts-blank .ts-text { color: var(--text-dim); font-style: italic; opacity: .7; }
+.ts-table tr.ts-sel { background: rgba(120,150,255,.12); }
+.ts-table tr.ts-sel:hover { background: rgba(120,150,255,.18); }
+.ts-table tr.ts-anchor { background: rgba(120,150,255,.24); box-shadow: inset 3px 0 0 var(--accent); }
+.ts-old { color: var(--text-dim); }
+.ts-arrow { color: var(--text-dim); margin: 0 6px; }
+.ts-new { color: #9db8ff; }
+.ts-new.clamped { color: #ffb07a; }
+.ts-warn { margin-right: auto; align-self: center; font-size: 12px; color: #ffb07a; }

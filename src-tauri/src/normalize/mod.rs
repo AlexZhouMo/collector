@@ -389,6 +389,47 @@ pub fn tag_subtitle_foreign(
     Ok(issues)
 }
 
+/// 读原始输入文件 in_dir/file 的全部 Dialogue 行（调整时间轴弹窗用）。
+#[tauri::command(rename_all = "camelCase")]
+pub fn read_subtitle_dialogues(in_dir: String, file: String) -> AppResult<Vec<ContextLine>> {
+    let path = Path::new(&in_dir).join(&file);
+    let raw = subtitle::encoding::read_subtitle(&path)
+        .ok_or_else(|| crate::error::AppError::Other("原文无法读取或解码".into()))?;
+    let lines = collect_context(&raw, &[1], usize::MAX);
+    if lines.is_empty() {
+        return Err(crate::error::AppError::Other("该文件没有对白行".into()));
+    }
+    Ok(lines.into_iter().map(|l| ContextLine { is_target: false, ..l }).collect())
+}
+
+#[derive(Debug, Serialize)]
+pub struct ShiftReport {
+    pub shifted: usize,
+    pub clamped: usize,
+    pub issues: Vec<subtitle::check::Issue>,
+}
+
+/// 调整时间轴：原始文件 in_dir/file 中物理行号 >= from_line 的 Dialogue 行，
+/// 开始/结束各平移 delta_cs 厘秒（负数为提前），写回后对该文件重跑校验。
+#[tauri::command(rename_all = "camelCase")]
+pub fn shift_subtitle_timeline(
+    in_dir: String,
+    file: String,
+    from_line: usize,
+    delta_cs: i64,
+) -> AppResult<ShiftReport> {
+    let path = Path::new(&in_dir).join(&file);
+    let raw = subtitle::encoding::read_subtitle(&path)
+        .ok_or_else(|| crate::error::AppError::Other("原文无法读取或解码".into()))?;
+    let r = subtitle::shift::shift_timeline(&raw, from_line, delta_cs);
+    if r.shifted == 0 {
+        return Err(crate::error::AppError::Other("原文已变化，请重新打开".into()));
+    }
+    std::fs::write(&path, r.content.as_bytes())?;
+    let (_, issues) = subtitle::format_ass(&r.content, &[]);
+    Ok(ShiftReport { shifted: r.shifted, clamped: r.clamped, issues })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -27,6 +27,7 @@ export interface FillReport {
   aborted: string | null;
 }
 export interface ContextLine { lineNo: number; start: string; end: string; text: string; isTarget: boolean; }
+export interface ShiftReport { shifted: number; clamped: number; issues: SubIssue[]; }
 export interface LineEdit { lineNo: number; start: string; end: string; text: string; deleted?: boolean; }
 
 export interface ArchiveReport { manga: string; vol: string; status: string; pages: number; }
@@ -71,6 +72,10 @@ export const api = {
     invoke<SubIssue[]>("save_subtitle_edits", { inDir, file, edits }),
   tagSubtitleForeign: (inDir: string, file: string, srcLines: number[]) =>
     invoke<SubIssue[]>("tag_subtitle_foreign", { inDir, file, srcLines }),
+  readSubtitleDialogues: (inDir: string, file: string) =>
+    invoke<ContextLine[]>("read_subtitle_dialogues", { inDir, file }),
+  shiftSubtitleTimeline: (inDir: string, file: string, fromLine: number, deltaCs: number) =>
+    invoke<ShiftReport>("shift_subtitle_timeline", { inDir, file, fromLine, deltaCs }),
   getSubtitleInputDir: () => invoke<string | null>("get_subtitle_input_dir"),
   setSubtitleInputDir: (path: string) => invoke<void>("set_subtitle_input_dir", { path }),
   subtitleOutputDir: () => invoke<string>("subtitle_output_dir"),

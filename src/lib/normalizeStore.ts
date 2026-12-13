@@ -134,8 +134,11 @@ export function renderIssueRows(file: string, issues: SubReport["issues"]): stri
 const summaryHtml = (badge: string): string => `<div class="sub-summary">${badge}</div>`;
 const plainRow = (kind: string, color: string, text: string): string =>
   `<div class="sub-issue"><span class="sub-kind" style="--k:${color}">${esc(kind)}</span><span class="sub-text">${esc(text)}</span></div>`;
-const groupHtml = (title: string, count: number, body: string, open = false, attrs = ""): string =>
-  `<details class="sub-file"${attrs}${open ? " open" : ""}><summary><span class="sub-fname">${esc(title)}</span><span class="sub-badge">${count}</span></summary><div class="sub-issues">${body}</div></details>`;
+const groupHtml = (title: string, count: number, body: string, open = false, attrs = "", tools = ""): string =>
+  `<details class="sub-file"${attrs}${open ? " open" : ""}><summary><span class="sub-fname">${esc(title)}</span>${tools}<span class="sub-badge">${count}</span></summary><div class="sub-issues">${body}</div></details>`;
+
+// 字幕文件分组标题栏右侧的「调整时间轴」按钮（点击由 NormalizeView 事件委托处理）
+const shiftBtnHtml = `<button class="sub-copy-btn sub-shift-btn" data-action="shift-timeline" title="调整时间轴">${icon("timeShift", 14)}</button>`;
 
 function renderSubReport(reports: SubReport[]): string {
   const totalIssues = reports.reduce((a, r) => a + r.issues.length, 0);
@@ -143,7 +146,7 @@ function renderSubReport(reports: SubReport[]): string {
     ? `<span class="sub-count-badge has">${totalIssues} 条提示</span>`
     : `<span class="sub-count-badge none">无质检问题</span>`);
   reports.filter(r => r.issues.length).forEach(r => {
-    html += groupHtml(r.file, r.issues.length, renderIssueRows(r.file, r.issues), false, ` data-file="${esc(r.file)}"`);
+    html += groupHtml(r.file, r.issues.length, renderIssueRows(r.file, r.issues), false, ` data-file="${esc(r.file)}"`, shiftBtnHtml);
   });
   return html;
 }
