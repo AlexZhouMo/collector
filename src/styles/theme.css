@@ -420,6 +420,8 @@ button:focus-visible{outline:none;border-color:var(--accent);box-shadow:var(--ri
 .sub-file[open]>summary::before{transform:rotate(90deg)}
 .sub-file>summary .sub-fname{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sub-file>summary .sub-badge{flex-shrink:0;background:rgba(91,140,255,.18);color:#9db8ff;border-radius:20px;padding:1px 9px;font-size:11px}
+/* 数量徽标等宽：宽度按全部分组里最大数字的位数（--badge-digits，由结果渲染写入） */
+.sub-file>summary .sub-badge{box-sizing:content-box;min-width:calc(var(--badge-digits,1) * 1ch);text-align:center;font-variant-numeric:tabular-nums}
 .sub-issues{padding:4px 12px 10px}
 .sub-issue{display:flex;align-items:baseline;gap:8px;padding:3px 0;font-size:12px;border-top:1px solid rgba(255,255,255,.05)}
 .sub-issue:first-child{border-top:none}

@@ -410,15 +410,16 @@ pub struct ShiftReport {
 }
 
 /// 调整时间轴：原始文件 in_dir/file 中物理行号 >= from_line 的 Dialogue 行，
-/// 开始/结束各平移 delta_cs 厘秒（负数为提前），写回后对该文件重跑校验。
-#[tauri::command(rename_all = "camelCase")]
-pub fn shift_subtitle_timeline(
-    in_dir: String,
-    file: String,
+/// 开始/结束各平移 delta_cs 厘秒（负数为提前）。写回输入文件后按「开始校准」的规则
+/// 重新校准这一个文件，同步写到 out_dir 的同一相对路径，返回新的质检提示。
+pub fn run_shift_timeline(
+    in_dir: &Path,
+    out_dir: &Path,
+    file: &str,
     from_line: usize,
     delta_cs: i64,
 ) -> AppResult<ShiftReport> {
-    let path = Path::new(&in_dir).join(&file);
+    let path = in_dir.join(file);
     let raw = subtitle::encoding::read_subtitle(&path)
         .ok_or_else(|| crate::error::AppError::Other("原文无法读取或解码".into()))?;
     let r = subtitle::shift::shift_timeline(&raw, from_line, delta_cs);
@@ -426,14 +427,48 @@ pub fn shift_subtitle_timeline(
         return Err(crate::error::AppError::Other("原文已变化，请重新打开".into()));
     }
     std::fs::write(&path, r.content.as_bytes())?;
-    let (_, issues) = subtitle::format_ass(&r.content, &[]);
-    Ok(ShiftReport { shifted: r.shifted, clamped: r.clamped, issues })
+    let report = normalize_one(in_dir, out_dir, &path, &[])?;
+    Ok(ShiftReport { shifted: r.shifted, clamped: r.clamped, issues: report.issues })
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub fn shift_subtitle_timeline(
+    app: tauri::AppHandle,
+    in_dir: String,
+    file: String,
+    from_line: usize,
+    delta_cs: i64,
+) -> AppResult<ShiftReport> {
+    let out_dir = ensure_subtitle_dir(&app)?;
+    run_shift_timeline(Path::new(&in_dir), &out_dir, &file, from_line, delta_cs)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn shift_timeline_updates_input_and_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let indir = tmp.path().join("in");
+        let outdir = tmp.path().join("out");
+        fs::create_dir_all(indir.join("电影")).unwrap();
+        fs::write(
+            indir.join("电影/a.ass"),
+            "[Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,第一句\r\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,第二句\r\n",
+        )
+        .unwrap();
+        let r = run_shift_timeline(&indir, &outdir, "电影/a.ass", 3, 150).unwrap();
+        assert_eq!((r.shifted, r.clamped), (1, 0));
+        let input = fs::read_to_string(indir.join("电影/a.ass")).unwrap();
+        assert!(input.contains("Dialogue: 0,0:00:01.00,0:00:02.00,"), "{input}");
+        assert!(input.contains("Dialogue: 0,0:00:04.50,0:00:05.50,"), "{input}");
+        let output = fs::read_to_string(outdir.join("电影/a.ass")).unwrap();
+        assert!(output.contains("[V4+ Styles]"), "{output}");
+        assert!(output.contains("0:00:04.50,0:00:05.50"), "{output}");
+        assert!(!output.contains("0:00:03.00,0:00:04.00"), "{output}");
+    }
     #[test]
     fn normalizes_dir_and_reports() {
         let tmp = tempfile::tempdir().unwrap();

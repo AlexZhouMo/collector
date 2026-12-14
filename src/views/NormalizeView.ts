@@ -8,7 +8,7 @@ import { progressBar } from "../components/ProgressBar";
 import {
   getState, subscribe,
   startSubtitle, startSubtitleFill, startComic,
-  renderIssueRows, updateFileIssues,
+  renderIssueRows, updateFileIssues, badgeDigits,
   type TaskKey,
 } from "../lib/normalizeStore";
 import type { SubIssue } from "../lib/ipc";
@@ -199,6 +199,9 @@ export function NormalizeView(): HTMLElement {
         details.remove();
       }
     }
+    // 数量变了，徽标统一宽度按剩余分组的最大位数重算
+    const counts = Array.from(report.querySelectorAll<HTMLElement>(".sub-badge")).map((b) => Number(b.textContent));
+    report.querySelector<HTMLElement>(".sub-groups")?.style.setProperty("--badge-digits", String(badgeDigits(counts)));
     const total = report.querySelectorAll(".sub-issue").length;
     const countBadge = report.querySelector<HTMLElement>(".sub-count-badge");
     if (countBadge) {

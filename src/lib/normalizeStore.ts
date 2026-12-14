@@ -135,9 +135,15 @@ const summaryHtml = (badge: string): string => `<div class="sub-summary">${badge
 const plainRow = (kind: string, color: string, text: string): string =>
   `<div class="sub-issue"><span class="sub-kind" style="--k:${color}">${esc(kind)}</span><span class="sub-text">${esc(text)}</span></div>`;
 const groupHtml = (title: string, count: number, body: string, open = false, attrs = "", tools = ""): string =>
-  `<details class="sub-file"${attrs}${open ? " open" : ""}><summary><span class="sub-fname">${esc(title)}</span>${tools}<span class="sub-badge">${count}</span></summary><div class="sub-issues">${body}</div></details>`;
+  `<details class="sub-file"${attrs}${open ? " open" : ""}><summary><span class="sub-fname">${esc(title)}</span><span class="sub-badge">${count}</span>${tools}</summary><div class="sub-issues">${body}</div></details>`;
 
-// 字幕文件分组标题栏右侧的「调整时间轴」按钮（点击由 NormalizeView 事件委托处理）
+/** 分组数量徽标按全部分组里最大数字的位数等宽（个位数 1 位宽、两位数 2 位宽…），
+ *  写成 CSS 变量 --badge-digits 挂在分组外层 .sub-groups 上。 */
+export const badgeDigits = (counts: number[]): number => String(Math.max(0, ...counts)).length;
+const groupsWrap = (counts: number[], body: string): string =>
+  `<div class="sub-groups" style="--badge-digits:${badgeDigits(counts)}">${body}</div>`;
+
+// 字幕文件分组标题栏最右侧的「调整时间轴」按钮（点击由 NormalizeView 事件委托处理）
 const shiftBtnHtml = `<button class="sub-copy-btn sub-shift-btn" data-action="shift-timeline" title="调整时间轴">${icon("timeShift", 14)}</button>`;
 
 function renderSubReport(reports: SubReport[]): string {
@@ -145,10 +151,10 @@ function renderSubReport(reports: SubReport[]): string {
   let html = summaryHtml(totalIssues
     ? `<span class="sub-count-badge has">${totalIssues} 条提示</span>`
     : `<span class="sub-count-badge none">无质检问题</span>`);
-  reports.filter(r => r.issues.length).forEach(r => {
-    html += groupHtml(r.file, r.issues.length, renderIssueRows(r.file, r.issues), false, ` data-file="${esc(r.file)}"`, shiftBtnHtml);
-  });
-  return html;
+  const withIssues = reports.filter(r => r.issues.length);
+  const groups = withIssues.map(r =>
+    groupHtml(r.file, r.issues.length, renderIssueRows(r.file, r.issues), false, ` data-file="${esc(r.file)}"`, shiftBtnHtml)).join("");
+  return html + groupsWrap(withIssues.map(r => r.issues.length), groups);
 }
 
 function renderComicReport(reports: ArchiveReport[]): string {
@@ -158,14 +164,15 @@ function renderComicReport(reports: ArchiveReport[]): string {
   let html = summaryHtml(`<span>✓ 处理 ${reports.length} 卷</span><span class="sub-count-badge ${fail ? "has" : "none"}">成功 ${ok}・跳过 ${skip}・失败 ${fail}</span>`);
   const byManga = new Map<string, ArchiveReport[]>();
   reports.forEach(r => { const a = byManga.get(r.manga) ?? []; a.push(r); byManga.set(r.manga, a); });
+  let groups = "";
   byManga.forEach((vols, manga) => {
     const rows = vols.map(v => {
       const color = v.status === "成功" ? "#8fdca0" : v.status.includes("跳过") ? "#9db8ff" : "#ff9b9b";
       return plainRow(v.vol, color, v.status === "成功" ? `${v.pages} 页` : v.status);
     }).join("");
-    html += groupHtml(manga, vols.length, rows, true);
+    groups += groupHtml(manga, vols.length, rows, true);
   });
-  return html;
+  return html + groupsWrap([...byManga.values()].map(v => v.length), groups);
 }
 
 function renderFillReport(r: FillReport): string {
@@ -174,10 +181,10 @@ function renderFillReport(r: FillReport): string {
   if (r.aborted) html += plainRow("已中止", "#ff9b9b", r.aborted);
   const group = (title: string, color: string, lines: string[], open = false): string =>
     lines.length ? groupHtml(title, lines.length, lines.map((t) => plainRow(title, color, t)).join(""), open) : "";
-  html += group("已下载", "#8fdca0", r.downloaded);
-  html += group("未找到", "#9db8ff", r.not_found);
-  html += group("失败", "#ff9b9b", r.failed.map((f) => `${f.file}　${f.reason}`), true);
-  return html;
+  const groups = group("已下载", "#8fdca0", r.downloaded)
+    + group("未找到", "#9db8ff", r.not_found)
+    + group("失败", "#ff9b9b", r.failed.map((f) => `${f.file}　${f.reason}`), true);
+  return html + groupsWrap([r.downloaded.length, r.not_found.length, r.failed.length], groups);
 }
 
 // ---- 任务启动（Promise 由 store 持有，与视图无关）----
